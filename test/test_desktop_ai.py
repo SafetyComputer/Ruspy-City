@@ -71,3 +71,34 @@ class DesktopAITests(unittest.TestCase):
                 widget.onLast()
                 np.testing.assert_array_equal(widget.board.state, state)
         window.hide()
+
+    def test_turn_grid(self):
+        from app.widgets.step_card_widget import StepCard
+        app = QApplication.instance() or QApplication([])
+        clicked = []
+        panel = StepCard(clicked.append)
+        panel.show()
+        grid = panel.scroll_area.grid
+        for width, count in ((250, 5), (360, 32), (250, 1), (250, 0)):
+            panel.resize(width, 240)
+            panel.addSteps(([83, 5] + [48] * 30)[:count])
+            app.processEvents()
+            self.assertEqual(grid.count(), count)
+            for i in range(count):
+                card = grid.itemAtPosition(i // 2, i % 2).widget()
+                self.assertEqual(card.index, i)
+                if i % 2:
+                    left = grid.itemAt(i - 1).widget()
+                    self.assertEqual(left.y(), card.y())
+                    self.assertLess(left.x() + left.width(), card.x())
+                elif i:
+                    self.assertGreater(card.y(), grid.itemAt(i - 2).widget().y())
+            if count:
+                panel.setActiveStep(count - 1)
+                card = grid.itemAt(count - 1).widget()
+                self.assertTrue(card.active)
+                card.clicked.emit()
+                self.assertEqual(clicked[-1], count - 1)
+                panel.setAllInactive()
+                self.assertFalse(card.active)
+        panel.close()

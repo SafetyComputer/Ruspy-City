@@ -101,7 +101,8 @@ class Window(MSFluentWindow):
 
 
 if __name__ == '__main__':
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("myappid")
+    if sys.platform == 'win32':
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("myappid")
     app = QApplication(sys.argv)
     w = Window()
     app.exec()

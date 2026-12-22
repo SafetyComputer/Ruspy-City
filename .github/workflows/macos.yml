@@ -1,0 +1,44 @@
+name: macOS Apple Silicon
+on:
+  workflow_dispatch:
+  push:
+    branches: [release-v1.3.0]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install runtime and build native extension
+        run: |
+          test "$(uname -m)" = arm64
+          python -m pip install numpy==2.2.6 torch==2.7.1 PySide6==6.9.1 PySide6-Fluent-Widgets==1.8.3 tqdm pyinstaller maturin
+          maturin build --release --locked -i python
+          python -m pip install --no-deps target/wheels/*.whl
+      - name: Test game and sidebar
+        run: python -m unittest discover -s test -p test_desktop_ai.py -v
+      - name: Package application
+        run: |
+          pyinstaller --noconfirm --windowed --onedir --name Ruspy-City --osx-bundle-identifier org.safetycomputer.ruspycity game.py
+          codesign --verify --deep --strict dist/Ruspy-City.app
+          dist/Ruspy-City.app/Contents/MacOS/Ruspy-City &
+          pid=$!
+          sleep 18
+          kill -0 "$pid"
+          kill "$pid"
+          mkdir image
+          mv dist/Ruspy-City.app image/
+          ln -s /Applications image/Applications
+          hdiutil create -volname Ruspy-City -srcfolder image -format UDZO Ruspy-City-1.3.0-macOS-arm64.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-arm64
+          path: '*.dmg'
+          compression-level: 0

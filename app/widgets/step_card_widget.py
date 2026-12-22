@@ -1,13 +1,13 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QVBoxLayout, QSizePolicy, QWidget
-from qfluentwidgets import CardWidget, CaptionLabel, FlowLayout, isDarkTheme, SingleDirectionScrollArea, setFont
+from PySide6.QtWidgets import QGridLayout, QVBoxLayout, QSizePolicy, QWidget
+from qfluentwidgets import CardWidget, CaptionLabel, isDarkTheme, SingleDirectionScrollArea, setFont
 
 from app.common import convertMoveToNotation
 
 
 class SingleStepCard(CardWidget):
-    """ Emoji card """
+    """ One move in a turn """
 
     def __init__(self, text, index, func, parent=None):
         self.index = index
@@ -65,11 +65,10 @@ class StepScrollArea(SingleDirectionScrollArea):
         self.setStyleSheet("QScrollArea {border: none; background:transparent}")
         self.view.setStyleSheet('QWidget {background:transparent}')
 
-        self.flowLayout = FlowLayout(self.view)
-
-        self.flowLayout.setSpacing(5)
-        self.flowLayout.setContentsMargins(10, 10, 10, 10)
-        self.flowLayout.setAlignment(Qt.AlignVCenter)
+        self.grid = QGridLayout(self.view)
+        self.grid.setContentsMargins(10, 10, 10, 10)
+        self.grid.setSpacing(8)
+        self.grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
 
 
 class StepCard(CardWidget):
@@ -83,19 +82,27 @@ class StepCard(CardWidget):
         self.vBoxLayout.addWidget(self.scroll_area)
 
     def addSteps(self, history):
-        for i in reversed(range(self.scroll_area.flowLayout.count())):
-            self.scroll_area.flowLayout.itemAt(i).widget().setParent(None)
+        grid = self.scroll_area.grid
+        while grid.count():
+            card = grid.takeAt(0).widget()
+            card.hide()
+            card.deleteLater()
 
-        notations = convertMoveToNotation(history)
+        for i, note in enumerate(convertMoveToNotation(history)):
+            card = SingleStepCard(note, i, self.func)
+            grid.addWidget(card, i // 2, i % 2)
 
-        for i, note in enumerate(notations):
-            self.scroll_area.flowLayout.addWidget(SingleStepCard(note, i, self.func))
+        grid.activate()
+        self.scroll_area.view.setMinimumHeight(grid.minimumSize().height())
 
     def setActiveStep(self, index):
-        for i in range(self.scroll_area.flowLayout.count()):
-            self.scroll_area.flowLayout.itemAt(i).widget().setActive(False)
-        self.scroll_area.flowLayout.itemAt(index).widget().setActive(True)
+        grid = self.scroll_area.grid
+        for i in range(grid.count()):
+            card = grid.itemAt(i).widget()
+            card.setActive(i == index)
+            if i == index:
+                self.scroll_area.ensureWidgetVisible(card, 0, 8)
 
     def setAllInactive(self):
-        for i in range(self.scroll_area.flowLayout.count()):
-            self.scroll_area.flowLayout.itemAt(i).widget().setActive(False)
+        self.setActiveStep(-1)
+        self.scroll_area.verticalScrollBar().setValue(0)
