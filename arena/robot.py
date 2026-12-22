@@ -97,14 +97,14 @@ class MaxTerritory(Robot):
 
         for action in self.board.available_actions:
             board = self.board.copy()
-            board.do_action(action, update_available_actions=False)
+            board.do_action(action)
             score = 0
 
             if board.is_game_over()[0]:
-                if board.is_game_over()[1] == self.board.state[4, 0, 0]:
+                if board.is_game_over()[1] == int(not self.board.state[4, 0, 0]):
                     # 一步杀
                     score = 1
-                elif board.is_game_over()[1] == 1 - self.board.state[4, 0, 0]:
+                elif board.is_game_over()[1] == int(self.board.state[4, 0, 0]):
                     # 一步死
                     score = -1
                 else:
@@ -119,7 +119,7 @@ class MaxTerritory(Robot):
                 inactive_player_distance = self.board.distance(board.state[inactive_player_pos_index],
                                                                board.state[active_player_pos_index],
                                                                board.state[2],
-                                                               board.state[9])
+                                                               board.state[3])
 
                 for i in range(self.board.board_len):
                     for j in range(self.board.board_len):
@@ -204,13 +204,13 @@ class MaxPercentSigmoidTerritory(MaxSigmoidTerritory):
 
         for action in self.board.available_actions:
             board = self.board.copy()
-            board.do_action(action, update_available_actions=False)
+            board.do_action(action)
 
             if board.is_game_over()[0]:
-                if board.is_game_over()[1] == self.board.state[4, 0, 0]:
+                if board.is_game_over()[1] == int(not self.board.state[4, 0, 0]):
                     # 一步杀
                     score = 1
-                elif board.is_game_over()[1] == 1 - self.board.state[4, 0, 0]:
+                elif board.is_game_over()[1] == int(self.board.state[4, 0, 0]):
                     # 一步死
                     score = -1
                 else:
@@ -273,13 +273,13 @@ class MaxDiffSigmoidTerritory(MaxSigmoidTerritory):
 
         for action in self.board.available_actions:
             board = self.board.copy()
-            board.do_action(action, update_available_actions=False)
+            board.do_action(action)
 
             if board.is_game_over()[0]:
-                if board.is_game_over()[1] == self.board.state[4, 0, 0]:
+                if board.is_game_over()[1] == int(not self.board.state[4, 0, 0]):
                     # 一步杀
                     score = 1
-                elif board.is_game_over()[1] == 1 - self.board.state[4, 0, 0]:
+                elif board.is_game_over()[1] == int(self.board.state[4, 0, 0]):
                     # 一步死
                     score = -1
                 else:

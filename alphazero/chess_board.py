@@ -1,5 +1,5 @@
 # coding: utf-8
-from copy import deepcopy
+from collections import deque
 from typing import Tuple, List, Any
 
 import numpy as np
@@ -68,7 +68,30 @@ class ChessBoard:
     def copy(self) -> 'ChessBoard':
         """ 复制棋盘 """
         game = self.inner.clone()
-        return ChessBoard(self.board_len, self.n_feature_planes, game)
+        board = ChessBoard(self.board_len, self.n_feature_planes, game)
+        board.step_count = self.step_count
+        return board
+
+    @staticmethod
+    def distance(pos, opponent, horizontal, vertical) -> ndarray:
+        """Shortest path lengths, with -1 for blocked or unreachable cells."""
+        start = ChessBoard.array_to_only_coordinate(pos)
+        distances = np.full(pos.shape, -1.0)
+        distances[start] = 0
+        queue = deque([start])
+        rows, cols = pos.shape
+        while queue:
+            r, c = queue.popleft()
+            for i, j in ((r-1, c), (r+1, c), (r, c-1), (r, c+1)):
+                if not (0 <= i < rows and 0 <= j < cols):
+                    continue
+                if opponent[i, j] or distances[i, j] >= 0:
+                    continue
+                blocked = horizontal[min(i, r), c] if i != r else vertical[r, min(j, c)]
+                if not blocked:
+                    distances[i, j] = distances[r, c] + 1
+                    queue.append((i, j))
+        return distances
 
     def get_player_pos(self) -> List[tuple[int, int]]:
         """ 获取玩家位置 """
@@ -95,7 +118,6 @@ class ChessBoard:
     def do_action(self, action: int):
         """
         执行动作
-        :param update_available_actions:
         :param action: 动作，范围为 0 ~ 99
         :return:
         """

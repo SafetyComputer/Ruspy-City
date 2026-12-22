@@ -94,16 +94,10 @@ class TerritoryMCTS:
 
             return 1 / (1 + math.e ** (2 * (my_distance - enemy_distance) + 2))
 
-        if chess_board.is_game_over()[0]:
-            if chess_board.is_game_over()[1] == chess_board.state[12, 0, 0]:
-                # 一步杀
-                score = 1
-            elif chess_board.is_game_over()[1] == 1 - chess_board.state[12, 0, 0]:
-                # 一步死
-                score = -1
-            else:
-                # 一步平
-                score = 0
+        is_over, winner = chess_board.is_game_over()
+        if is_over:
+            active_player = int(not chess_board.state[4, 0, 0])
+            return 0 if winner is None else (1 if winner == active_player else -1)
 
         else:
             active_player = 0 if chess_board.state[4, 0, 0] == 1 else 1
