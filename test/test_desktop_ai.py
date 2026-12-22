@@ -97,6 +97,8 @@ class DesktopAITests(unittest.TestCase):
                 panel.setActiveStep(count - 1)
                 card = grid.itemAt(count - 1).widget()
                 self.assertTrue(card.active)
+                if count == 32:
+                    self.assertGreater(panel.scroll_area.verticalScrollBar().value(), 0)
                 card.clicked.emit()
                 self.assertEqual(clicked[-1], count - 1)
                 panel.setAllInactive()

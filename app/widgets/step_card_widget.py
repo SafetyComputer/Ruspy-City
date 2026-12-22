@@ -91,6 +91,7 @@ class StepCard(CardWidget):
         for i, note in enumerate(convertMoveToNotation(history)):
             card = SingleStepCard(note, i, self.func)
             grid.addWidget(card, i // 2, i % 2)
+            card.show()
 
         grid.activate()
         self.scroll_area.view.setMinimumHeight(grid.minimumSize().height())
