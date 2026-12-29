@@ -1,8 +1,8 @@
 # Expert 确定性棋手
 
-## 实战记录
+## 历史实战记录
 
-以下为本机 7×7 换先对局，按表中左方统计。没有高水平真人参赛，也没有用真人棋谱校准等级分。**这些结果只能说明本批机器对手上的表现。**
+以下为精简前保存的 7×7 换先对局，按表中左方统计。没有高水平真人参赛，也没有用真人棋谱校准等级分。**这些结果只能说明本批机器对手上的表现。**
 
 | 待测方 | 对手 | 胜 | 和 | 负 | 棋谱 |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -26,35 +26,36 @@
 
 ## 开始对局
 
-在仓库根目录的 PowerShell 中运行以下命令。
+Windows 便携包请完整解压，保留 `_internal` 文件夹，双击 `Ruspy-City/Ruspy-City.exe`。无需安装 Python、PyTorch 或 CUDA。
+
+开发环境已有界面依赖和 Cargo 缓存时，可在仓库根目录用下面的命令启动。新环境的构建流程见 [README](README.md)。
 
 ```powershell
 .\.venv\Scripts\python.exe run_expert.py
 ```
 
-打开 **Play → + → Expert**。选 **Play as Blue** 执蓝先手，选 **Play as Green** 执绿后手。普通档每手最多访问 400 万个搜索节点，**Deep** 档为 1,600 万。搜索在后台线程运行，复杂局面的等待时间可能较长。桌面版原有的 Minimax 和 MCTS 仍可单独选择。
+打开 **Play → + → Expert**。选 **Play as Blue** 执蓝先手，选 **Play as Green** 执绿后手。普通档每手最多访问 400 万个搜索节点，**Deep** 档为 1,600 万。搜索在后台线程运行，复杂局面的等待时间可能较长。旧机器人、Minimax、MCTS 和神经网络入口已经停用，历史棋谱仍可导入。
 
 启动器使用现有 Python 环境、Rust 工具链和本机 Cargo 缓存。它执行离线 release 构建，产物在 `target/expert`，仅给子进程加载临时复制的扩展。首次构建较慢。没有安装或同步 Python 包的步骤。构建后也可沿用项目原有的打包流程，但旧版 Python 扩展需要重新编译才能使用新接口。
 
-## 复现测试
+## 精简后的验证
+
+当前对弈工具只比较同一引擎的两组节点预算。已用新扩展复跑 6 个开局的 12 局对照，结果为 8 胜 1 和 3 负。除预置前缀外，469 手动作、完成深度和终局比分均与原始记录一致。测试另逐手核验 146 盘历史记录的合法性和结局。旧对手的结果是历史数据，不会在新版里重新调用旧引擎。
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"
 & $python run_expert.py test
-& $python run_expert.py match --opponent minimax --openings 0 1 2 3 4 5 --jobs 6 --output target/minimax.json
-& $python run_expert.py match --opponent mcts --iters 1000 --openings 0 1 --jobs 1 --output target/mcts1000.json
-& $python run_expert.py match --opponent mcts --iters 10000 --openings 0 1 --jobs 2 --output target/mcts10000.json
-& $python run_expert.py match --opponent search --nodes 4000000 --other-nodes 250000 --openings 6 7 8 9 10 11 --jobs 3 --output target/short.json
-& $python run_expert.py match --opponent search --nodes 16000000 --other-nodes 4000000 --openings 0 2 --jobs 2 --output target/deep.json
+& $python run_expert.py match --nodes 4000000 --other-nodes 250000 --openings 6 7 8 9 10 11 --jobs 3 --output target/short.json
+& $python run_expert.py match --nodes 16000000 --other-nodes 4000000 --openings 0 2 --jobs 2 --output target/deep.json
 ```
 
 只想快速确认运行时，可以用低预算试两局。用 **Import** 打开生成的单局 `.abc`，再点 **Next** 或 **Last** 回放。重复运行时请换一个新目录存放棋谱。
 
 ```powershell
-& $python run_expert.py match --opponent search --nodes 15000 --other-nodes 4096 --save-games target/quick-games
+& $python run_expert.py match --nodes 15000 --other-nodes 4096 --save-games target/quick-games
 ```
 
-每个编号指定一个固定的开局。0 从空棋盘开始，其他编号先按 [OPENINGS](arena/search_match.py) 走两手。每个开局对弈两次，交换双方引擎。每手由原版 `Game.do_action(action, True)` 验证，原版 `game_over()` 和 `game_result()` 裁决。输出 W/D/L 依次是待测方的胜、和、负。JSON 中 `score`、`seconds`、`depths` 均按蓝、绿顺序排列，`Moves` 包含预置开局，耗时和搜索深度不含预置手。并发只发生在不同对局之间。减少 `--jobs` 可以降低机器负载。
+输出路径和棋谱目录必须是新路径，以免覆盖旧记录。每个编号指定一个固定的开局。0 从空棋盘开始，其他编号先按 [OPENINGS](arena/search_match.py) 走两手。每个开局对弈两次，交换双方引擎。每手由原版 `Game.do_action(action, True)` 验证，原版 `game_over()` 和 `game_result()` 裁决。输出 W/D/L 依次是待测方的胜、和、负。JSON 中 `score`、`seconds`、`depths` 均按蓝、绿顺序排列，`Moves` 包含预置开局，耗时和搜索深度不含预置手。并发只发生在不同对局之间。减少 `--jobs` 可以降低机器负载。
 
 ## 搜索原理
 
