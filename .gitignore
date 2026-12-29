@@ -77,3 +77,9 @@ log
 data
 *.npz
 *.pth
+
+# Local snapshots, isolated test environments and review artifacts
+/.local-review/
+/config/
+/games/
+/.venv-desktop/

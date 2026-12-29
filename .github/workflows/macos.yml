@@ -19,20 +19,18 @@ jobs:
       - name: Install runtime and build native extension
         run: |
           test "$(uname -m)" = arm64
-          python -m pip install numpy==2.2.6 torch==2.7.1 PySide6==6.9.1 PySide6-Fluent-Widgets==1.8.3 tqdm pyinstaller maturin
+          python -m pip install uv
+          uv export --locked --group build --no-emit-project -o "$RUNNER_TEMP/desktop.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/desktop.txt"
           maturin build --release --locked -i python
           python -m pip install --no-deps target/wheels/*.whl
-      - name: Test game and sidebar
-        run: python -m unittest discover -s test -p test_desktop_ai.py -v
+      - name: Test Expert and the desktop application
+        run: python -m unittest discover -s test -p 'test_*.py' -v
       - name: Package application
         run: |
           pyinstaller --noconfirm --windowed --onedir --name Ruspy-City --osx-bundle-identifier org.safetycomputer.ruspycity game.py
           codesign --verify --deep --strict dist/Ruspy-City.app
-          dist/Ruspy-City.app/Contents/MacOS/Ruspy-City &
-          pid=$!
-          sleep 18
-          kill -0 "$pid"
-          kill "$pid"
+          dist/Ruspy-City.app/Contents/MacOS/Ruspy-City --smoke-test "$RUNNER_TEMP/desktop-smoke"
           mkdir image
           mv dist/Ruspy-City.app image/
           ln -s /Applications image/Applications
