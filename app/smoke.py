@@ -5,6 +5,8 @@ import sys
 import time
 import traceback
 
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 from ruspy_city import Game
 
@@ -59,8 +61,15 @@ def smoke_test(window_class, destination):
             actions[index].trigger()
             widget = play.board_interface.currentWidget()
             if index == 0:
-                require(widget.doAction(83), "Cannot play opening")
-                widget.expertMove()
+                settle(0.1)
+                # Click the right edge of c6. Exercise the same handler as a player.
+                x, y = widget.margin_size
+                point = QPointF(x + 2.9 * widget.grid_size, y + 1.5 * widget.grid_size)
+                for kind, buttons in ((QEvent.MouseButtonPress, Qt.LeftButton),
+                                      (QEvent.MouseButtonRelease, Qt.NoButton)):
+                    app.sendEvent(widget, QMouseEvent(kind, point, widget.mapToGlobal(point),
+                                                      Qt.LeftButton, buttons, Qt.NoModifier))
+                require(widget.history == [83], "Unexpected opening from mouse input")
             require(widget.searching, "No search in progress")
             deadline = time.monotonic() + 90
             while widget.searching and time.monotonic() < deadline:

@@ -35,14 +35,7 @@ class BoardWidget(CardWidget):
 
         self.setObjectName(routeKey.replace(' ', '-'))
 
-        self.screen_size = self.size().width(), self.size().height()
-        self.board_len = 7
-        self.border_size = 24
-        self.board_size = min(self.screen_size[0], self.screen_size[1])
-        self.grid_size = (self.board_size - 2 * self.border_size) / self.board_len
-        self.padding_size = self.grid_size / 4
-        self.margin_size = (self.screen_size[0] - self.board_size) / 2 + self.padding_size
-
+        self.updateBoardSize()
         self.board = ChessBoard(self.board_len)
         self.running = True
         self.mouse_pos = (0, 0)
@@ -57,7 +50,6 @@ class BoardWidget(CardWidget):
 
         self.history = []
         self.current_step = 0
-
 
     def updateBoardSize(self):
         self.screen_size = self.size().width(), self.size().height()
@@ -232,11 +224,12 @@ class BoardWidget(CardWidget):
         """
         pos_x, pos_y = self.mouse_pos
 
-        if self.mouse_pos_to_action(pos_x, pos_y) not in self.board.available_actions:
+        action = self.mouse_pos_to_action(pos_x, pos_y)
+        if action not in self.board.available_actions:
             return
 
-        move = self.board.action_to_pos[self.mouse_pos_to_action(pos_x, pos_y) // 4]
-        wall = self.mouse_pos_to_action(pos_x, pos_y) % 4
+        move = self.board.action_to_pos[action // 4]
+        wall = action % 4
 
         destination = (self.board.active_pos[0] + move[0],
                        self.board.active_pos[1] + move[1])
@@ -434,7 +427,7 @@ class BoardWidget(CardWidget):
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
-        self.mouse_pos = event.x(), event.y()
+        self.mouse_pos = event.position().toTuple()
         self.update()
 
     def mousePressEvent(self, event):
@@ -446,7 +439,7 @@ class BoardWidget(CardWidget):
             if self.searching:
                 return
 
-            action = self.mouse_pos_to_action(event.x(), event.y())
+            action = self.mouse_pos_to_action(*event.position().toTuple())
             s = self.doAction(action)
             self.update()
 

@@ -8,6 +8,9 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtTest import QTest
+
 from game import QApplication, Window
 from app.common import ChessBoard, convertMoveToNotation
 from app.common.records import load_moves, save_moves
@@ -15,6 +18,12 @@ from ruspy_city import Game
 
 
 class DesktopAITests(unittest.TestCase):
+    @staticmethod
+    def close_widget(widget):
+        widget.close()
+        widget.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
     def test_board_snapshot(self):
         board = ChessBoard()
         self.assertTrue(board.blue_turn)
@@ -55,7 +64,7 @@ class DesktopAITests(unittest.TestCase):
     def test_reply_and_replay(self):
         app = QApplication.instance() or QApplication([])
         window = Window(hidden=True)
-        self.addCleanup(window.close)
+        self.addCleanup(self.close_widget, window)
         play = window.playInterface
         self.assertEqual(play.menu.view.count(), 2)
         self.assertEqual(len(play.expertMenu.menuActions()), 4)
@@ -115,10 +124,38 @@ class DesktopAITests(unittest.TestCase):
         self.assertEqual(widget.current_step, 1)
         window.hide()
 
+    def test_mouse_input_and_old_game_import(self):
+        app = QApplication.instance() or QApplication([])
+        window = Window(hidden=True)
+        self.addCleanup(self.close_widget, window)
+        play = window.playInterface
+        window.switchTo(play)
+        app.processEvents()
+        board = play.board_interface.currentWidget()
+        board.grab()  # Establish the painted grid at the current display scale.
+        x, y = board.margin_size
+        point = QPoint(round(x + 2.9 * board.grid_size), round(y + 1.5 * board.grid_size))
+        QTest.mouseClick(board, Qt.LeftButton, pos=point)
+        self.assertEqual(board.history, [83])
+        path = Path(__file__).resolve().parents[1] / "arena/results/Expert-Blue-vs-Minimax.abc"
+        with patch("app.widgets.board_widget.QFileDialog.getOpenFileName",
+                   return_value=(str(path), "")):
+            play.load_button.click()
+        self.assertEqual(board.current_step, 0)
+        self.assertEqual(board.history, load_moves(path))
+        play.last_button.click()
+        self.assertFalse(board.running)
+        self.assertEqual([len(board.blue_final_territory), len(board.green_final_territory)],
+                         [42, 1])
+        play.previous_button.click()
+        self.assertTrue(board.running)
+        play.next_button.click()
+        self.assertFalse(board.running)
+
     def test_close_first_tab_keeps_replay_connected(self):
         app = QApplication.instance() or QApplication([])
         window = Window(hidden=True)
-        self.addCleanup(window.close)
+        self.addCleanup(self.close_widget, window)
         play = window.playInterface
         play.onAddFriendTab()
         remaining = play.board_interface.currentWidget()
@@ -142,6 +179,7 @@ class DesktopAITests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         clicked = []
         panel = StepCard(clicked.append)
+        panel.setAttribute(Qt.WA_DontShowOnScreen)
         panel.show()
         grid = panel.scroll_area.grid
         for width, count in ((250, 5), (360, 32), (250, 1), (250, 0)):
@@ -168,4 +206,4 @@ class DesktopAITests(unittest.TestCase):
                 self.assertEqual(clicked[-1], count - 1)
                 panel.setAllInactive()
                 self.assertFalse(card.active)
-        panel.close()
+        self.close_widget(panel)
