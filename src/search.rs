@@ -179,29 +179,46 @@ impl Position {
     }
 
     fn evaluate(self) -> i32 {
-        // Race two flood fills, blocking the opposing token. Count new
-        // territory, cells held for another step, and three-step mobility.
+        // Race two flood fills, blocking the opposing token. Track both
+        // individual steps and whole turns. A square both players can
+        // reach on the same turn has extra value to the player on move.
         let (a, b) = (1u64 << self.us, 1u64 << self.them);
         let (mut x, mut y) = (a, b);
         let (mut px, mut py) = (0, 0);
         let (mut qx, mut qy) = (0, 0);
+        let (mut won, mut lost) = (0, 0);
+        let (mut two, mut two_opp) = (0, 0);
+        let (mut three, mut three_opp) = (0, 0);
         let mut score = 0;
+        let mut claimed = a | b;
         let mut dist = 0;
         loop {
             let nx = self.expand(x) & !b;
             let ny = self.expand(y) & !a;
             dist += 1;
+            // Score each square once, on the first turn either can reach it.
+            if dist % 3 == 0 {
+                let turn = !claimed;
+                score +=
+                    20 * balance(nx & turn, ny & turn) + 12 * (nx & ny & turn).count_ones() as i32;
+                claimed = nx | ny;
+            }
             let fresh = !(x | y);
-            score += 11 * balance(nx & fresh, ny & fresh);
-            score += 10 * balance(x & !px & !ny, y & !py & !nx);
-            score += 14 * balance(px & !qx & !ny, py & !qy & !nx);
+            won |= nx & !ny & fresh;
+            lost |= ny & !nx & fresh;
+            two |= x & !px & !ny;
+            two_opp |= y & !py & !nx;
+            three |= px & !qx & !ny;
+            three_opp |= py & !qy & !nx;
             score += match dist {
                 1 => 4,
                 2 => 4,
                 3 => 6,
                 _ => 0,
             } * balance(nx, ny);
-            if px == nx && py == ny {
+            // Once the union stops growing, no square can be claimed
+            // later. This iteration completes the last three-step lead.
+            if dist >= 3 && (x | y) == (px | py) {
                 break;
             }
             (qx, qy) = (px, py);
@@ -210,6 +227,9 @@ impl Position {
             y = ny;
         }
         score
+            + 11 * balance(won, lost)
+            + 10 * balance(two, two_opp)
+            + 14 * balance(three, three_opp)
     }
 }
 
@@ -325,6 +345,25 @@ impl Search {
             }
         }
 
+        let eval = if depth == 0 {
+            // If we have a free neighbour other than the opposing token,
+            // we can close that edge from at least one of its endpoints
+            // without ending the game. If the edge is a bridge, choose
+            // the endpoint on the opponent's side. Otherwise stay put.
+            // The static score is then a lower bound on our horizon rule.
+            let us = 1u64 << pos.us;
+            if pos.expand(us) & !(us | (1u64 << pos.them)) == 0 {
+                let mv = pos.actions((pos.right, pos.down)).next().unwrap();
+                return Some((-pos.play(mv).terminal(ply + 1).unwrap(), mv));
+            }
+            let score = pos.evaluate();
+            if score >= beta {
+                return Some((score, Action::NONE));
+            }
+            score
+        } else {
+            0
+        };
         let bridges = self.layout.bridges(pos);
         let mut actions = pos.actions((pos.right, pos.down));
         let (mut best, mut choice) = (-INF, Action::NONE);
@@ -350,7 +389,16 @@ impl Search {
             return Some((best, choice));
         }
         if depth == 0 {
-            return Some((best.max(pos.evaluate()), choice));
+            return Some((best.max(eval), choice));
+        }
+
+        // A nonterminal move survives at least to the opponent's turn.
+        // With no direct win, the earliest possible win is three plies away.
+        if -WIN + ply as i32 + 2 >= beta {
+            return Some((-WIN + ply as i32 + 2, choice));
+        }
+        if WIN - ply as i32 - 3 <= alpha {
+            return Some((WIN - ply as i32 - 3, choice));
         }
 
         let [killer, second] = self.killers[ply];
@@ -384,6 +432,20 @@ impl Search {
                 }
             }
             for &key in &ordered[..count] {
+                // Skip the tail only at shallow interior nodes with a
+                // non-losing alternative. Never prune our way to a forced
+                // loss. The root and small endgames keep every candidate.
+                if phase == 1
+                    && !self.full_width
+                    && ply > 0
+                    && (2..=6).contains(&depth)
+                    && tried >= (depth as usize + 1)
+                    && best.abs() < WIN - MAX_PLY as i32
+                    && ((key >> 8) - (ordered[0] >> 8) > 50 * i32::from(depth) - 15
+                        || tried >= (depth as usize * depth as usize + 2))
+                {
+                    break;
+                }
                 let mv = Action(key as u8);
                 let child = pos.play(mv);
                 let mut value;
@@ -395,9 +457,9 @@ impl Search {
                     // three steps. Recheck improvements at full depth.
                     let reduction = if self.full_width {
                         0
-                    } else if tried >= 18 && depth >= 6 {
+                    } else if tried >= 9 && depth >= 5 {
                         4
-                    } else if tried >= 6 && depth >= 3 {
+                    } else if tried >= 3 && depth >= 3 {
                         2
                     } else {
                         0
@@ -438,13 +500,16 @@ impl Search {
         } else {
             Bound::Exact
         };
-        self.table[slot] = Entry {
-            pos,
-            action: choice,
-            score: best as i16,
-            depth,
-            bound,
-        };
+        // Preserve expensive deep entries against shallow bound collisions.
+        if self.table[slot].depth <= depth + 2 || matches!(bound, Bound::Exact) {
+            self.table[slot] = Entry {
+                pos,
+                action: choice,
+                score: best as i16,
+                depth,
+                bound,
+            };
+        }
         Some((best, choice))
     }
 }

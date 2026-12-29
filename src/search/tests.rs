@@ -178,3 +178,86 @@ fn deterministic_node_limit() {
     assert!(analyse(&game, 0).is_err());
     assert!(analyse(&Game::new(8, 8), 50_000).is_err());
 }
+
+// Reference implementation of the evaluation in ordinary square distances.
+// In particular, a tie in turns is different from a tie in steps.
+fn distances(pos: Position, start: u8, obstacle: u8) -> [i32; 64] {
+    let mut distance = [100; 64];
+    let mut queue = std::collections::VecDeque::from([start as usize]);
+    distance[start as usize] = 0;
+    while let Some(sq) = queue.pop_front() {
+        let bit = 1u64 << sq;
+        for (edge, to) in [
+            (pos.right & bit, sq + 1),
+            (pos.right & (bit >> 1), sq.wrapping_sub(1)),
+            (pos.down & bit, sq + 8),
+            (pos.down & (bit >> 8), sq.wrapping_sub(8)),
+        ] {
+            if edge != 0 && to != obstacle as usize && distance[to] == 100 {
+                distance[to] = distance[sq] + 1;
+                queue.push_back(to);
+            }
+        }
+    }
+    distance
+}
+
+fn reference_eval(pos: Position) -> i32 {
+    let a = distances(pos, pos.us, pos.them);
+    let b = distances(pos, pos.them, pos.us);
+    let mut total = 0;
+    for (us, them) in a.into_iter().zip(b) {
+        if us == 100 && them == 100 {
+            continue;
+        }
+        let lead = them - us;
+        total += lead.signum() * [0, 11, 21, 35][lead.unsigned_abs().min(3) as usize];
+        let turns = (them + 2) / 3 - (us + 2) / 3;
+        total += if turns == 0 { 12 } else { 20 * turns.signum() };
+        for (d, w) in [(1, 4), (2, 4), (3, 6)] {
+            total += w * (i32::from(us <= d) - i32::from(them <= d));
+        }
+    }
+    total
+}
+
+#[test]
+fn turn_races_and_leaf_bounds() {
+    let mut rng = StdRng::seed_from_u64(73_501);
+    let mut count = 0;
+    for (w, h) in [(2, 2), (3, 7), (7, 4), (7, 7)] {
+        for _ in 0..64 {
+            let mut game = Game::new(w, h);
+            while !game.game_over() {
+                let (layout, pos) = Layout::from_game(&game);
+                let eval = pos.evaluate();
+                assert_eq!(eval, reference_eval(pos));
+                let horizon = pos
+                    .actions((pos.right, pos.down))
+                    .map(|mv| pos.play(mv).terminal(1).map_or(eval, |score| -score))
+                    .max()
+                    .unwrap();
+                let mut search = Search {
+                    layout,
+                    full_width: false,
+                    table: vec![Entry::default(); 16],
+                    killers: [[Action::NONE; 2]; MAX_PLY + 1],
+                    nodes: 0,
+                    limit: 100,
+                };
+                for beta in [eval, eval + 1, 0, INF] {
+                    let actual = search.negamax(pos, 0, 0, -INF, beta).unwrap().0;
+                    if actual < beta {
+                        assert_eq!(actual, horizon);
+                    } else {
+                        assert!(horizon >= actual);
+                    }
+                }
+                count += 1;
+                let legal = game.possible_moves();
+                game.make_move(legal[rng.random_range(0..legal.len())], false);
+            }
+        }
+    }
+    println!("{count} turn races and horizon bounds checked");
+}

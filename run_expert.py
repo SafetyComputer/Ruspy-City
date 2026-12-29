@@ -1,4 +1,4 @@
-"""Build the local Rust engine and run the desktop app, matches or tests.
+"""Build the local Rust engine and run the desktop app, matches, reviews or tests.
 
 Uses the active Python environment as-is. No package installation or sync.
 """
@@ -16,11 +16,11 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", nargs="?", choices=["play", "match", "test"], default="play")
-    parser.add_argument("args", nargs=argparse.REMAINDER, help="options for the match runner")
+    parser.add_argument("mode", nargs="?", choices=["play", "match", "review", "test"], default="play")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="match or game review options")
     args = parser.parse_args()
-    if args.mode != "match" and args.args:
-        parser.error("extra arguments are only supported for match")
+    if args.mode not in ("match", "review") and args.args:
+        parser.error("extra arguments are only supported for match and review")
 
     env = os.environ.copy()
     if not shutil.which("cargo") and sys.platform == "win32":
@@ -55,6 +55,8 @@ def main():
         command = [sys.executable, "-B"]
         if args.mode == "match":
             command.extend([str(ROOT / "arena" / "search_match.py"), *args.args])
+        elif args.mode == "review":
+            command.extend([str(ROOT / "arena" / "review_game.py"), *args.args])
         elif args.mode == "test":
             env["QT_QPA_PLATFORM"] = "offscreen"
             command.extend(["-m", "unittest", "discover", "-s", str(ROOT / "test"),

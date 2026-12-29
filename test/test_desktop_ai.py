@@ -93,7 +93,9 @@ class DesktopAITests(unittest.TestCase):
         while widget.searching and time.monotonic() < deadline:
             app.processEvents()
             time.sleep(0.01)
-        self.assertEqual(widget.history, [83, 17])
+        reference = Game(7, 7)
+        self.assertTrue(reference.do_action(83, True))
+        self.assertEqual(widget.history, [83, reference.search_best_move(widget.expert_nodes)])
         state = widget.board.state
         widget.onFirst()
         self.assertEqual(widget.current_step, 0)
