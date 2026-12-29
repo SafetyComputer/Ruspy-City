@@ -18,8 +18,9 @@ class PlayInterface(QWidget):
         self.tab_bar = TabBar(self)
         self.board_interface = QStackedWidget(self, objectName='boardInterface')
 
-        self.initShortcuts()
+        self._board_connections = []
         self.initWidgets()
+        self.initShortcuts()
         self.initTab()
 
     def initWidgets(self):
@@ -108,6 +109,15 @@ class PlayInterface(QWidget):
         self.menu.addMenu(submenu)
         self.menu.addAction(Action(MyFluentIcon.CHIP, 'MCTS', triggered=self.onAddMCTSTab))
         self.menu.addAction(Action(MyFluentIcon.CHIP, 'Minimax', triggered=self.onAddMinimaxTab))
+        expert = RoundMenu("Expert", self)
+        expert.setIcon(MyFluentIcon.CHIP)
+        expert.addActions([
+            Action("Play as Blue (first)", triggered=lambda: self.onAddExpertTab()),
+            Action("Play as Green (second)", triggered=lambda: self.onAddExpertTab(ai_first=True)),
+            Action("Deep · Play as Blue", triggered=lambda: self.onAddExpertTab(deep=True)),
+            Action("Deep · Play as Green", triggered=lambda: self.onAddExpertTab(deep=True, ai_first=True)),
+        ])
+        self.menu.addMenu(expert)
 
         self.tab_bar.addButton.setMenu(self.menu)
         self.tab_bar.addButton.setIconSize(QSize(12, 12))
@@ -118,36 +128,30 @@ class PlayInterface(QWidget):
         self.tab_bar.addButton.clicked.connect(self.onAddButtonClicked)
 
     def connectButtons(self):
-        try:
-            self.load_button.clicked.disconnect()
-            self.first_button.clicked.disconnect()
-            self.previous_button.clicked.disconnect()
-            self.next_button.clicked.disconnect()
-            self.last_button.clicked.disconnect()
-            self.save_button.clicked.disconnect()
+        # A background search can finish after switching tabs. Only the
+        # selected board should update the common controls and move list.
+        for signal, slot in self._board_connections:
+            signal.disconnect(slot)
 
-            self.board_interface.currentWidget().onNotFirstMove.disconnect()
-            self.board_interface.currentWidget().onNotLastMove.disconnect()
-            self.board_interface.currentWidget().onSaveAvailable.disconnect()
-            self.board_interface.currentWidget().onHistoryChanged.disconnect()
-
-        except RuntimeError:
-            pass
-
-        self.load_button.clicked.connect(self.board_interface.currentWidget().onLoad)
-        self.first_button.clicked.connect(self.board_interface.currentWidget().onFirst)
-        self.previous_button.clicked.connect(self.board_interface.currentWidget().onPrevious)
-        self.next_button.clicked.connect(self.board_interface.currentWidget().onNext)
-        self.last_button.clicked.connect(self.board_interface.currentWidget().onLast)
-        self.save_button.clicked.connect(self.board_interface.currentWidget().onSave)
-
-        self.board_interface.currentWidget().onNotFirstMove.connect(self.first_button.setEnabled)
-        self.board_interface.currentWidget().onNotFirstMove.connect(self.previous_button.setEnabled)
-        self.board_interface.currentWidget().onNotLastMove.connect(self.next_button.setEnabled)
-        self.board_interface.currentWidget().onNotLastMove.connect(self.last_button.setEnabled)
-        self.board_interface.currentWidget().onSaveAvailable.connect(self.save_button.setEnabled)
-        self.board_interface.currentWidget().onHistoryChanged.connect(self.refreshSteps)
-        self.board_interface.currentWidget().onStepChanged.connect(self.refreshActiveStep)
+        board = self.board_interface.currentWidget()
+        self._board_connections = [
+            (self.load_button.clicked, board.onLoad),
+            (self.first_button.clicked, board.onFirst),
+            (self.previous_button.clicked, board.onPrevious),
+            (self.next_button.clicked, board.onNext),
+            (self.last_button.clicked, board.onLast),
+            (self.save_button.clicked, board.onSave),
+            (board.onNotFirstMove, self.first_button.setEnabled),
+            (board.onNotFirstMove, self.previous_button.setEnabled),
+            (board.onNotLastMove, self.next_button.setEnabled),
+            (board.onNotLastMove, self.last_button.setEnabled),
+            (board.onSaveAvailable, self.save_button.setEnabled),
+            (board.onHistoryChanged, self.refreshSteps),
+            (board.onStepChanged, self.refreshActiveStep),
+        ]
+        for signal, slot in self._board_connections:
+            signal.connect(slot)
+        board.refreshSignal()
 
     def initShortcuts(self):
         self.short_left = QShortcut(QKeySequence(Qt.Key_Left), self)
@@ -159,26 +163,13 @@ class PlayInterface(QWidget):
         self.short_ctrl_o = QShortcut(QKeySequence(Qt.CTRL | Qt.Key_O), self)
         self.short_ctrl_s = QShortcut(QKeySequence(Qt.CTRL | Qt.Key_S), self)
 
-    def connectShortcuts(self):
-        try:
-            self.short_left.activated.disconnect()
-            self.short_right.activated.disconnect()
-            self.short_up.activated.disconnect()
-            self.short_down.activated.disconnect()
-            self.short_ctrl_n.activated.disconnect()
-            self.short_ctrl_o.activated.disconnect()
-            self.short_ctrl_s.activated.disconnect()
-        except RuntimeError:
-            pass
-
-        self.short_left.activated.connect(self.board_interface.currentWidget().onPrevious)
-        self.short_right.activated.connect(self.board_interface.currentWidget().onNext)
-        self.short_up.activated.connect(self.board_interface.currentWidget().onFirst)
-        self.short_down.activated.connect(self.board_interface.currentWidget().onLast)
-
+        self.short_left.activated.connect(self.previous_button.click)
+        self.short_right.activated.connect(self.next_button.click)
+        self.short_up.activated.connect(self.first_button.click)
+        self.short_down.activated.connect(self.last_button.click)
         self.short_ctrl_n.activated.connect(self.onAddFriendTab)
-        self.short_ctrl_o.activated.connect(self.board_interface.currentWidget().onLoad)
-        self.short_ctrl_s.activated.connect(self.board_interface.currentWidget().onSave)
+        self.short_ctrl_o.activated.connect(self.load_button.click)
+        self.short_ctrl_s.activated.connect(self.save_button.click)
 
     def onStepClicked(self, index):
         self.board_interface.currentWidget().setCurrentStep(index + 1)
@@ -207,6 +198,17 @@ class PlayInterface(QWidget):
         self.addTab(MyFluentIcon.CHIP)
         self.board_interface.currentWidget().onEnableMinimax()
 
+    def onAddExpertTab(self, *, deep=False, ai_first=False):
+        if not hasattr(self.board_interface.currentWidget().board.inner, "search_best_move"):
+            InfoBar.error(title="Expert requires a newer Rust engine",
+                          content="Run python run_expert.py to build it.", parent=self)
+            return
+        self.addTab(MyFluentIcon.CHIP)
+        widget = self.board_interface.currentWidget()
+        widget.onEnableMinimax(nodes=16_000_000 if deep else 4_000_000)
+        if ai_first:
+            widget.minimaxMove()
+
     def addTab(self, icon, text=""):
         if not text:
             text = f'Game #{max([int(tab.routeKey().split("#")[1]) for tab in self.tab_bar.items]) + 1}'
@@ -215,14 +217,12 @@ class PlayInterface(QWidget):
         self.board_interface.setCurrentWidget(self.findChild(BoardWidget, text.replace(' ', '-')))
         self.tab_bar.setCurrentTab(text)
         self.connectButtons()
-        self.connectShortcuts()
         self.refreshSteps(self.board_interface.currentWidget().history)
 
     def onTabChanged(self, index: int):
         objectName = self.tab_bar.currentTab().routeKey().replace(' ', '-')
         self.board_interface.setCurrentWidget(self.findChild(BoardWidget, objectName))
         self.connectButtons()
-        self.connectShortcuts()
         self.refreshSteps(self.board_interface.currentWidget().history)
 
     def onTabClosed(self, index: int):

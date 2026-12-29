@@ -40,7 +40,7 @@ class DesktopAITests(unittest.TestCase):
         window = Window()
         play = window.playInterface
         for mode in ("Friend", "Max Territory", "Max Diff Sigmoid Territory",
-                     "Max Percent Sigmoid Territory", "MCTS", "Minimax"):
+                     "Max Percent Sigmoid Territory", "MCTS", "Minimax", "Expert"):
             with self.subTest(mode=mode):
                 if mode == "Friend":
                     play.onAddFriendTab()
@@ -48,6 +48,8 @@ class DesktopAITests(unittest.TestCase):
                     play.onAddMCTSTab()
                 elif mode == "Minimax":
                     play.onAddMinimaxTab()
+                elif mode == "Expert":
+                    play.onAddExpertTab()
                 else:
                     play.onAddRobotTab(mode)
                 widget = play.board_interface.currentWidget()
@@ -56,7 +58,7 @@ class DesktopAITests(unittest.TestCase):
                     self.assertTrue(widget.doAction(widget.board.available_actions[0]))
                 elif mode == "MCTS":
                     widget.nnMove()
-                elif mode == "Minimax":
+                elif mode in ("Minimax", "Expert"):
                     widget.minimaxMove()
                 else:
                     widget.robotMove()
@@ -70,6 +72,26 @@ class DesktopAITests(unittest.TestCase):
                 self.assertEqual(widget.current_step, 0)
                 widget.onLast()
                 np.testing.assert_array_equal(widget.board.state, state)
+        play.onAddExpertTab(ai_first=True)
+        widget = play.board_interface.currentWidget()
+        expert_tab = play.tab_bar.currentTab()
+        play.onAddFriendTab()
+        other = play.board_interface.currentWidget()
+        deadline = time.monotonic() + 60
+        while not widget.history and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(len(widget.history), 1)
+        self.assertFalse(widget.isMinimaxSearching)
+        self.assertIs(play.board_interface.currentWidget(), other)
+        self.assertEqual(play.step_card.scroll_area.grid.count(), 0)
+        expert_tab.click()
+        self.assertIs(play.board_interface.currentWidget(), widget)
+        self.assertEqual(play.step_card.scroll_area.grid.count(), 1)
+        play.short_left.activated.emit()
+        self.assertEqual(widget.current_step, 0)
+        play.last_button.click()
+        self.assertEqual(widget.current_step, 1)
         window.hide()
 
     def test_turn_grid(self):

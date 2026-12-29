@@ -483,6 +483,7 @@ class BoardWidget(CardWidget):
         for action in self.history[:self.current_step]:
             self.doAction(action, False)
         self.onStepChanged.emit(self.current_step)
+        self.refreshSignal()
         self.update()
 
     def onRestart(self):
@@ -603,10 +604,11 @@ class BoardWidget(CardWidget):
         self.aiThread.searchComplete.connect(self.onSearchComplete)
         self.MCTS_enabled = True
 
-    def onEnableMinimax(self):
+    def onEnableMinimax(self, *, nodes=None):
         self.minimaxThread = MinimaxThread(
             chessboard=self.board,
-            parent=self
+            parent=self,
+            nodes=nodes,
         )
         self.minimaxThread.searchComplete.connect(self.onMinimaxSearchComplete)
         self.minimax_enabled = True
@@ -625,12 +627,11 @@ class BoardWidget(CardWidget):
 
     def closeEvent(self, e):
         """ 关闭界面 """
-        self.aiThread.quit()
-        self.aiThread.wait()
-        self.aiThread.deleteLater()
-        self.minimaxThread.quit()
-        self.minimaxThread.wait()
-        self.minimaxThread.deleteLater()
+        for worker in (self.aiThread, self.minimaxThread):
+            if worker is not None:
+                worker.quit()
+                worker.wait()
+                worker.deleteLater()
         e.accept()
 
     def createGameOverInfoBar(self, title, content, color):
@@ -709,10 +710,11 @@ class BoardWidget(CardWidget):
         self.aiThread.start()
 
     def minimaxMove(self):
-        if self.isMinimaxSearching:
+        if not self.running or self.isMinimaxSearching:
             return
+        engine = 'Expert' if self.minimaxThread.nodes is not None else 'Minimax'
         self.stateTooltip = StateToolTip(
-            title='Minimax is searching',
+            title=f'{engine} is searching',
             content='Please wait a moment',
             parent=self.parent().parent()
         )

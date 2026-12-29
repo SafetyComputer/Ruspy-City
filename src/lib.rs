@@ -10,6 +10,8 @@ use std::time;
 
 use rand::Rng;
 
+mod search;
+
 #[derive(Clone)]
 #[pyclass(name = "Move")]
 struct PyMove {
@@ -355,6 +357,32 @@ impl PyGame {
             };
             pos_to_action((mv.destination.x - start.x, mv.destination.y - start.y)) * 4 + dir
         })
+    }
+
+    /// (action, score for the side to move, completed depth, nodes visited)
+    #[pyo3(signature = (nodes=4_000_000))]
+    fn search_analysis(&self, py: Python, nodes: u64) -> PyResult<(i32, i32, u8, u64)> {
+        let result = py.allow_threads(|| search::analyse(&self.inner, nodes))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let start = if self.inner.blue_turn {
+            self.inner.blue_position
+        } else {
+            self.inner.green_position
+        };
+        let mv = result.mv;
+        let dir = match mv.place_wall {
+            Direction::Up => 0,
+            Direction::Left => 1,
+            Direction::Down => 2,
+            Direction::Right => 3,
+        };
+        let action = pos_to_action((mv.destination.x - start.x, mv.destination.y - start.y)) * 4 + dir;
+        Ok((action, result.score, result.depth, result.nodes))
+    }
+
+    #[pyo3(signature = (nodes=4_000_000))]
+    fn search_best_move(&self, py: Python, nodes: u64) -> PyResult<i32> {
+        self.search_analysis(py, nodes).map(|result| result.0)
     }
 
     fn clone(&self) -> PyGame {
