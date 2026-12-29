@@ -1,6 +1,6 @@
 # Ruspy City
 
-A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine, Expert v3. [中文使用说明、棋谱和测试结果](EXPERT.md)
+A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine, Expert v4. This experimental build improves endgame search efficiency. Its overall strength gain against v3 remains uncertain. [中文使用说明、棋谱和测试结果](EXPERT.md)
 
 ## Play on Windows
 
@@ -34,11 +34,15 @@ With the Rust toolchain and dependencies available, run `python run_expert.py re
 Run from a Git checkout with a populated Cargo cache. Use a fresh output directory and a trusted local commit for the opponent. The launcher builds both revisions offline without switching branches or installing packages.
 
 ```powershell
-python run_expert.py league --against 9993efe --seed 88123 --pairs 12 --nodes 20000 --verify-pairs 80 --verify-nodes 150000 --jobs 4 --out target/league-01
+python run_expert.py league --against 84e012e --seed 301773 --pairs 8 --nodes 20000 --verify-pairs 128 --verify-nodes 150000 --jobs 4 --out target/league-01
 python arena/report.py target/league-01/verify/match.json
 ```
 
 Each opening is played with colors swapped. Only the candidate selected during screening faces the separate verification set. The engine also accepts one JSON request per line via `python run_expert.py bot --nodes 150000`. See [the league and bot protocol](arena/README.md) and [results and limitations](EXPERT.md).
+
+## Endgame analysis
+
+`python run_expert.py endgames --table` measures the width of real positions in the archived v3 matches. Use `python run_expert.py zugzwang --max-edges 36 --nodes 1000000 --distances --out target/proofs.json` to solve both turns on the same boards. The Python method `Game.solve_endgame(nodes, switch_turn=False, distance=False)` returns an optimal action, the outcome for the selected mover (+1, 0, −1), the node count and optional decisive plies. It returns `None` on exhaustion. See [the analysis and results](arena/V4.md).
 
 ## Test and package
 

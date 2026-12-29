@@ -210,7 +210,12 @@ impl Position {
         let (mut two, mut two_opp) = (0, 0);
         let (mut three, mut three_opp) = (0, 0);
         let mut claimed = a | b;
-        let mut score = 0;
+        // A junction has at least three open incident edges. Count it
+        // only for the player who can reach it a whole turn earlier.
+        let (l, r) = (self.right << 1, self.right);
+        let (u, d) = (self.down << 8, self.down);
+        let junctions = (l & r & (u | d)) | (u & d & (l | r));
+        let mut score = 40 * balance(a & junctions, b & junctions);
         let mut step = || {
             let nx = self.expand(x) & !b;
             let ny = self.expand(y) & !a;
@@ -240,12 +245,29 @@ impl Position {
                 first = false;
             }
             let turn = !claimed;
+            let gates = turn & junctions;
+            score += 40 * balance(x3 & gates, y3 & gates);
             score += 20 * balance(x3 & turn, y3 & turn) + 12 * (x3 & y3 & turn).count_ones() as i32;
             if done {
                 break;
             }
             claimed = x3 | y3;
         }
+        // The union stops growing before each player has explored their
+        // whole side. Finish the two floods with the opposing token blocked.
+        // The difference is exactly the net size of the pockets behind the
+        // occupied articulation points. Discount that apparent territory:
+        // leaving the bottleneck can expose the whole pocket in one turn.
+        while x != px {
+            px = x;
+            x = self.expand(x) & !b;
+        }
+        while y != py {
+            py = y;
+            y = self.expand(y) & !a;
+        }
+        score -= 20 * balance(x, y);
+
         // Every shortest path to a strictly closer cell stays in our
         // region. Independent cycles reward alternate routes through it.
         let resilience = self.cycles(won | a) - self.cycles(lost | b);
@@ -541,7 +563,7 @@ impl Search {
     }
 }
 
-pub(super) fn analyse(game: &Game, limit: u64) -> Result<Analysis, &'static str> {
+fn root(game: &Game, limit: u64) -> Result<(Search, Position, u8, i32), &'static str> {
     if !(2..=7).contains(&game.width) || !(2..=7).contains(&game.height) {
         return Err("Search supports boards with 2 to 7 rows and columns");
     }
@@ -556,7 +578,7 @@ pub(super) fn analyse(game: &Game, limit: u64) -> Result<Analysis, &'static str>
     // Edges in empty pockets are permanently unreachable. Close endgames
     // use full-width search, with the same deterministic budget.
     let remaining = ((active & pos.right).count_ones() + (active & pos.down).count_ones()) as u8;
-    let mut search = Search {
+    let search = Search {
         full_width: remaining <= 12,
         layout,
         table: vec![
@@ -567,8 +589,49 @@ pub(super) fn analyse(game: &Game, limit: u64) -> Result<Analysis, &'static str>
         nodes: 0,
         limit,
     };
+    Ok((search, pos, remaining, pos.cycles(active)))
+}
+
+// Each turn removes at least one active edge. At this depth every path
+// ends at a terminal, so heuristics only order moves. A narrow window
+// proves W/D/L without optimizing mate distances. The table must contain
+// no bounds from a selective search.
+pub(super) fn solve(
+    game: &Game,
+    limit: u64,
+    switch_turn: bool,
+    distance: bool,
+) -> Result<Option<(Move, i32, u64, Option<u8>)>, &'static str> {
+    let (mut search, mut pos, remaining, _) = root(game, limit)?;
+    if switch_turn {
+        std::mem::swap(&mut pos.us, &mut pos.them);
+    }
+    search.full_width = true;
+    let bound = if distance { INF } else { 1 };
+    let answer = search.negamax(pos, remaining, 0, -bound, bound);
+    Ok(answer.map(|(score, action)| {
+        let plies = (distance && score != 0).then(|| (WIN - score.abs()) as u8);
+        (action.to_move(), score.signum(), search.nodes, plies)
+    }))
+}
+
+pub(super) fn analyse(game: &Game, limit: u64) -> Result<Analysis, &'static str> {
+    let (mut search, pos, remaining, cycles) = root(game, limit)?;
     let mut result = None;
     for depth in 1..=remaining {
+        // Depth one has no selective pruning and provides a fallback.
+        // Try a direct proof with a fraction of the same node budget.
+        if depth == 2 && limit >= 10_000 && (remaining <= 36 || cycles <= 3) {
+            search.full_width = true;
+            search.limit = limit / 4;
+            let proof = search.negamax(pos, remaining, 0, -INF, INF);
+            search.limit = limit;
+            search.full_width = remaining <= 12;
+            if let Some((score, action)) = proof {
+                result = Some((score, action, remaining));
+                break;
+            }
+        }
         let Some((score, action)) = search.negamax(pos, depth, 0, -INF, INF) else {
             break;
         };

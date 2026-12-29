@@ -306,24 +306,10 @@ impl PyGame {
     }
 
     fn get_available_actions(&mut self) -> Vec<i32> {
-        let start = if self.inner.blue_turn {
-            self.inner.blue_position
-        } else {
-            self.inner.green_position
-        };
         self.inner
             .possible_moves()
             .iter()
-            .map(|mv| {
-                let dir = match mv.place_wall {
-                    Direction::Up => 0,
-                    Direction::Left => 1,
-                    Direction::Down => 2,
-                    Direction::Right => 3,
-                };
-                let relative = (mv.destination.x - start.x, mv.destination.y - start.y);
-                pos_to_action(relative) * 4 + dir
-            })
+            .map(|&mv| self.inner.action_for(mv, self.inner.blue_turn))
             .collect()
     }
 
@@ -333,21 +319,35 @@ impl PyGame {
         let result = py
             .allow_threads(|| search::analyse(&self.inner, nodes))
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        let start = if self.inner.blue_turn {
-            self.inner.blue_position
-        } else {
-            self.inner.green_position
-        };
-        let mv = result.mv;
-        let dir = match mv.place_wall {
-            Direction::Up => 0,
-            Direction::Left => 1,
-            Direction::Down => 2,
-            Direction::Right => 3,
-        };
-        let action =
-            pos_to_action((mv.destination.x - start.x, mv.destination.y - start.y)) * 4 + dir;
+        let action = self.inner.action_for(result.mv, self.inner.blue_turn);
         Ok((action, result.score, result.depth, result.nodes))
+    }
+
+    /// Exact (action, mover outcome, visited nodes, decisive plies) or None if the
+    /// budget is exhausted. switch_turn asks a counterfactual without
+    /// changing the board. Passing is never legal in an actual game.
+    /// distance=true optimizes for shortest win / longest resistance.
+    /// The last field is None in a draw or if distances were not requested.
+    #[pyo3(signature = (nodes=4_000_000, switch_turn=false, distance=false))]
+    fn solve_endgame(
+        &self,
+        py: Python,
+        nodes: u64,
+        switch_turn: bool,
+        distance: bool,
+    ) -> PyResult<Option<(i32, i32, u64, Option<u8>)>> {
+        let solution = py
+            .allow_threads(|| search::solve(&self.inner, nodes, switch_turn, distance))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        Ok(solution.map(|(mv, outcome, used, plies)| {
+            (
+                self.inner
+                    .action_for(mv, self.inner.blue_turn ^ switch_turn),
+                outcome,
+                used,
+                plies,
+            )
+        }))
     }
 
     #[pyo3(signature = (nodes=4_000_000))]
@@ -364,7 +364,7 @@ impl PyGame {
 
 #[pymodule]
 fn ruspy_city(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("ENGINE_VERSION", "expert-v3")?;
+    m.add("ENGINE_VERSION", "expert-v4")?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyMove>()?;
     Ok(())
@@ -592,6 +592,22 @@ pub struct Game {
 }
 
 impl Game {
+    fn action_for(&self, mv: Move, blue: bool) -> i32 {
+        let start = if blue {
+            self.blue_position
+        } else {
+            self.green_position
+        };
+        let dir = match mv.place_wall {
+            Direction::Up => 0,
+            Direction::Left => 1,
+            Direction::Down => 2,
+            Direction::Right => 3,
+        };
+        let relative = (mv.destination.x - start.x, mv.destination.y - start.y);
+        pos_to_action(relative) * 4 + dir
+    }
+
     fn new(width: i32, height: i32) -> Game {
         Game {
             width,

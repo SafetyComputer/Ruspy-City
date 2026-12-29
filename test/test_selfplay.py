@@ -73,6 +73,21 @@ class LeagueTests(unittest.TestCase):
                     seen.add(key)
         self.assertEqual(len(seen), 80 + 32 + 64 + 48 + 1)
 
+    def test_v4_control_matches_use_same_positions(self):
+        root = Path(__file__).resolve().parents[1] / "arena" / "results" / "v4"
+
+        def openings(name):
+            data = json.loads((root / (name + ".json")).read_text(encoding="utf-8"))
+            return [tuple(g["prefix"]) for g in data["games"] if g["search_color"] == "Blue"]
+
+        first = openings("holdout-150k")
+        high = openings("holdout-4m")
+        cost = openings("calibrated")
+        self.assertEqual(high, openings("same-4m-150k"))
+        self.assertEqual(cost, openings("same-cost-150k"))
+        keys = {selfplay.position_key(position(p)) for p in first + high + cost}
+        self.assertEqual(len(keys), 128 + 32 + 80)
+
     def test_direction_and_constant_scores(self):
         report = {"pairs": 30, "candidate_score_ci95": None,
                   "candidate": {"score_rate": 1}, "paired_sign_p_two_sided": 2**-29,

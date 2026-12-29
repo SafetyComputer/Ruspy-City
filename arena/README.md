@@ -1,15 +1,15 @@
 # 自对弈与比赛接口
 
-在仓库根目录运行。需要 Python、Rust 和已缓存的 Cargo 依赖，桌面构建方式见[项目说明](../README.md)。下面假设本地 Git 历史里有 Expert v2 的提交 `9993efe`。运行时只用当前 Python 环境。历史代码会在临时目录中构建，原生库会在当前进程加载，请仅使用可信的提交或文件。
+在仓库根目录运行。需要 Python、Rust 和已缓存的 Cargo 依赖，桌面构建方式见[项目说明](../README.md)。下面假设本地 Git 历史里有 Expert v3 的提交 `84e012e`。运行时只用当前 Python 环境。历史代码会在临时目录中构建，原生库会在当前进程加载，请仅使用可信的提交或文件。
 
 ## 用一轮实验判断改动是否值得保留
 
 1. 固定对手，每轮只改一个因素。可先用小预算试多个候选，在测试结果中记录落选方案。
-2. 先确定验收预算、开局数量和新种子，再运行比赛。示例复现 v3 的 15 万节点验收。后续调参请更换种子，已看过的开局适合用于回归检查。
+2. 先确定验收预算、开局数量和新种子，再运行比赛。示例复现 v4 的 15 万节点验收。后续调参请更换种子，已看过的开局适合用于回归检查。
 3. 查看换先总分、执色表现、置信区间和实际耗时。审查败局，再用新种子复验。脚本不会自动修改引擎或替换基线。
 
 ```powershell
-python run_expert.py league --against 9993efe --seed 88123 --pairs 12 --nodes 20000 --verify-pairs 80 --verify-nodes 150000 --jobs 4 --out target/league-01
+python run_expert.py league --against 84e012e --seed 301773 --pairs 8 --nodes 20000 --verify-pairs 128 --verify-nodes 150000 --jobs 4 --out target/league-01
 python arena/report.py target/league-01/verify/match.json
 ```
 
@@ -40,10 +40,10 @@ python arena/report.py target/league-01/verify/match.json
 | `nodes` | 实际访问节点数 |
 | `error` | 请求非法或已终局时仅返回此字段，仍可处理下一行 |
 
-已打包的 Windows 命令行棋手可直接用 `Ruspy-City-Bot-v3.exe --nodes 150000`，输入输出协议相同。若需从源码生成，使用[桌面版构建环境](../README.md)里安装了当前引擎的 Python，从仓库根目录运行以下命令，输出目录请选新路径。
+已打包的 Windows 命令行棋手可直接用 `Ruspy-City-Bot-v4.exe --nodes 150000`，输入输出协议相同。若需从源码生成，使用[桌面版构建环境](../README.md)里安装了当前引擎的 Python，从仓库根目录运行以下命令，输出目录请选新路径。
 
 ```powershell
-& $python -m PyInstaller --console --onefile --noupx --name Ruspy-City-Bot-v3 --icon "$PWD/resources/logo/icon.ico" --workpath target/bot/build --specpath target/bot --distpath dist/bot --exclude-module torch --exclude-module PySide6 arena/bot.py
+& $python -m PyInstaller --console --onefile --noupx --name Ruspy-City-Bot-v4 --icon "$PWD/resources/logo/icon.ico" --workpath target/bot/build --specpath target/bot --distpath dist/bot --exclude-module torch --exclude-module PySide6 arena/bot.py
 ```
 
 外部裁判负责执色、总计时、动作合法性及终局裁决。此接口可供本地比赛使用，具体赛事若另有协议，仍需按其规则对接。

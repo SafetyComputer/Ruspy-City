@@ -36,11 +36,13 @@ def historical_engine(revision, directory, env, cargo, flags, library, extension
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", nargs="?", choices=["play", "match", "review", "test", "league", "bot"], default="play")
-    parser.add_argument("args", nargs=argparse.REMAINDER, help="match, league, bot or game review options")
+    arena = {"match": "search_match", "review": "review_game", "bot": "bot",
+             "endgames": "endgames", "zugzwang": "zugzwang", "check-endgames": "check_endgames"}
+    parser.add_argument("mode", nargs="?", choices=["play", "test", "league", *arena], default="play")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="arguments for the selected arena tool")
     args = parser.parse_args()
-    if args.mode not in ("match", "review", "league", "bot") and args.args:
-        parser.error("extra arguments are only supported for match, review, league and bot")
+    if args.mode in ("play", "test") and args.args:
+        parser.error(f"{args.mode} takes no additional arguments")
 
     env = os.environ.copy()
     if not shutil.which("cargo") and sys.platform == "win32":
@@ -73,8 +75,8 @@ def main():
         shutil.copyfile(target / "release" / library, Path(directory) / extension)
         env["PYTHONPATH"] = os.pathsep.join([directory, str(ROOT)])
         command = [sys.executable, "-B"]
-        if args.mode == "match":
-            command.extend([str(ROOT / "arena" / "search_match.py"), *args.args])
+        if args.mode in arena:
+            command.extend([str(ROOT / "arena" / (arena[args.mode] + ".py")), *args.args])
         elif args.mode == "league":
             outer = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
             outer.add_argument("--against", help="trusted local Git revision")
@@ -89,10 +91,6 @@ def main():
                                                  flags, library, extension)
                 rest.extend(["--baseline", str(path), "--baseline-commit", commit])
             command.extend([str(ROOT / "arena" / "selfplay.py"), *rest])
-        elif args.mode == "bot":
-            command.extend([str(ROOT / "arena" / "bot.py"), *args.args])
-        elif args.mode == "review":
-            command.extend([str(ROOT / "arena" / "review_game.py"), *args.args])
         elif args.mode == "test":
             env["QT_QPA_PLATFORM"] = "offscreen"
             command.extend(["-m", "unittest", "discover", "-s", str(ROOT / "test"),

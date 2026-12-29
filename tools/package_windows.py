@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "Ruspy-City"
-BUNDLE = NAME + "-Expert-v3-windows-x64"
+BUNDLE = NAME + "-Expert-v4-windows-x64"
 
 
 def main():

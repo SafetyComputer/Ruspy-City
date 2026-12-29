@@ -70,6 +70,62 @@ fn differential_playouts() {
     println!("{states} positions, {checked} actions, {pockets} empty cuts, {wins} wins in one");
 }
 
+// No bitboards, alpha-beta, transposition table or heuristic cutoffs.
+fn brute_score(game: &mut Game, ply: i32) -> i32 {
+    if game.game_over() {
+        return outcome(game) * (WIN - ply);
+    }
+    let mut best = -INF;
+    for mv in game.possible_moves() {
+        // undo_move reconstructs positions from alternating history.
+        // A counterfactual switched turn has no such history.
+        let mut child = game.clone();
+        child.make_move(mv, false);
+        best = best.max(-brute_score(&mut child, ply + 1));
+    }
+    best
+}
+
+#[test]
+fn proofs_for_both_turns_and_mate_distance() {
+    let mut rng = StdRng::seed_from_u64(61205);
+    let mut counts = [0; 3];
+    for _ in 0..128 {
+        let mut game = Game::new(3, 3);
+        while !game.game_over() && game.history.len() < 6 {
+            let moves = game.possible_moves();
+            game.make_move(moves[rng.random_range(0..moves.len())], false);
+        }
+        if game.game_over() {
+            continue;
+        }
+        for switch in [false, true] {
+            let mut reference = game.clone();
+            reference.blue_turn ^= switch;
+            let expected = brute_score(&mut reference, 0);
+            counts[(expected.signum() + 1) as usize] += 1;
+            for distance in [false, true] {
+                let (mv, result, nodes, plies) =
+                    solve(&game, 100_000, switch, distance).unwrap().unwrap();
+                assert_eq!(result, expected.signum());
+                assert!((1..=100_000).contains(&nodes));
+                let mut child = reference.clone();
+                assert!(child.make_move(mv, true));
+                let actual = -brute_score(&mut child, 1);
+                assert_eq!(actual.signum(), result);
+                if distance && result != 0 {
+                    assert_eq!(actual, expected);
+                    assert_eq!(plies, Some((WIN - expected.abs()) as u8));
+                } else {
+                    assert_eq!(plies, None);
+                }
+            }
+        }
+    }
+    assert!(counts.iter().all(|&n| n > 0));
+    println!("Exact distance L/D/W: {counts:?}");
+}
+
 fn brute_force(game: &mut Game) -> i32 {
     if game.game_over() {
         return outcome(game);
@@ -136,6 +192,11 @@ fn compare_to_desktop_endgame_oracle() {
                     })
                 {
                     let truth = brute_force(&mut game);
+                    let (mv, value, _, _) = solve(&game, 100_000, false, false).unwrap().unwrap();
+                    assert_eq!(value, truth);
+                    assert!(game.make_move(mv, true));
+                    assert_eq!(-brute_force(&mut game), truth);
+                    game.undo_move();
                     let answer = analyse(&game, 100_000).unwrap();
                     assert!(game.make_move(answer.mv, true));
                     assert_eq!(-brute_force(&mut game), truth);
@@ -224,13 +285,19 @@ fn reference_eval(pos: Position) -> i32 {
         }
         total += sign * 90 * (degrees / 2 - cells + 1);
     }
-    for (us, them) in a.into_iter().zip(b) {
+    for (sq, (us, them)) in a.into_iter().zip(b).enumerate() {
         if us == 100 && them == 100 {
             continue;
         }
+        // Count the squares that can only be reached through a token.
+        total -= 20 * (i32::from(us < 100) - i32::from(them < 100));
         let lead = them - us;
         total += lead.signum() * [0, 11, 21, 35][lead.unsigned_abs().min(3) as usize];
         let turns = (them + 2) / 3 - (us + 2) / 3;
+        let degree = pos.expand(1u64 << sq).count_ones() - 1;
+        if degree >= 3 {
+            total += 40 * turns.signum();
+        }
         total += if turns == 0 { 12 } else { 20 * turns.signum() };
         for (d, w) in [(1, 4), (2, 4), (3, 6)] {
             total += w * (i32::from(us <= d) - i32::from(them <= d));
