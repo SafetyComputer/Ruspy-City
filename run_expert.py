@@ -15,34 +15,94 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent
 
 
-def historical_engine(revision, directory, env, cargo, flags, library, extension):
-    """Build a trusted local revision without switching branches or installing it."""
-    commit = subprocess.check_output(
-        ["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
-        text=True, cwd=ROOT,
-    ).strip()
-    dest = Path(directory) / "opponent"
-    archive = Path(directory) / "engine.zip"
+def resolve_commit(revision):
+    """Pin a local revision before running any builds, including in partial clones."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", revision + "^{commit}"],
+        text=True, cwd=ROOT, stdout=subprocess.PIPE, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
+    )
+    if result.returncode:
+        raise ValueError(f"unknown local revision: {revision}")
+    return result.stdout.strip()
+
+
+def historical_engine(commit, directory, env, cargo, flags, library, extension):
+    """Build a resolved commit in its own source tree and Cargo cache."""
+    dest = Path(directory) / commit
+    dest.mkdir()
+    archive = dest / "engine.zip"
     subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), commit,
-                    "--", "Cargo.toml", "Cargo.lock", "src"], cwd=ROOT, check=True)
+                    "--", "Cargo.toml", "Cargo.lock", "src"], cwd=ROOT, check=True,
+                   env=dict(env, GIT_NO_LAZY_FETCH="1"))
     with zipfile.ZipFile(archive) as file:
         file.extractall(dest)
     build = ROOT / "target" / "league" / commit
     subprocess.run([cargo, "build", *flags, "--target-dir", str(build)],
                    cwd=dest, env=env, check=True)
     shutil.copyfile(build / "release" / library, dest / extension)
-    return dest / extension, commit
+    return dest / extension
+
+
+def round_robin_args(argv):
+    """Keep the registration order, with the working copy as the final challenger."""
+    from arena.round_robin import add_match_options
+
+    parser = argparse.ArgumentParser(
+        prog="run_expert.py round-robin", allow_abbrev=False,
+        description="Register trusted engines in order. The first generates openings. "
+                    "The local build joins last as current.",
+    )
+    for option, value in (("against", "REV"), ("engine", "PATH")):
+        parser.add_argument(f"--{option}", metavar=f"NAME={value}", action="append",
+                            dest="entries", type=lambda s, kind=option: (kind, s))
+    add_match_options(parser)
+    args = parser.parse_args(argv)
+    if not args.entries or (args.opponents or 0) > len(args.entries):
+        parser.error("register at least one opponent with --against or --engine")
+    if args.out.exists():
+        parser.error("choose a fresh output directory")
+    if args.nodes < 1024 or min(args.pairs, args.jobs) < 1:
+        parser.error("require nodes >= 1024 and positive pairs and jobs")
+    names = {"current"}
+    entries = []
+    commits = set()
+    for kind, spec in args.entries:
+        name, _, value = spec.partition("=")
+        name = name.strip()
+        if not name or not name.isprintable() or not value:
+            parser.error(f"expected --{kind} NAME=VALUE")
+        if name.casefold() in names:
+            parser.error(f"duplicate or reserved name: {name}")
+        names.add(name.casefold())
+        if kind == "against":
+            try:
+                value = resolve_commit(value)
+            except ValueError as error:
+                parser.error(str(error))
+            if value in commits:
+                parser.error(f"duplicate revision: {spec}")
+            commits.add(value)
+        else:
+            path = Path(value).resolve()
+            if path.suffix.lower() not in (".pyd", ".so") or not path.is_file():
+                parser.error(f"expected a local .pyd or .so for {name}")
+            value = str(path)
+        entries.append((kind, name, value))
+    args.entries = entries
+    return args
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     arena = {"match": "search_match", "review": "review_game", "bot": "bot",
              "endgames": "endgames", "zugzwang": "zugzwang", "check-endgames": "check_endgames"}
-    parser.add_argument("mode", nargs="?", choices=["play", "test", "league", *arena], default="play")
+    parser.add_argument("mode", nargs="?", choices=["play", "test", "league", "round-robin", *arena], default="play")
     parser.add_argument("args", nargs=argparse.REMAINDER, help="arguments for the selected arena tool")
     args = parser.parse_args()
     if args.mode in ("play", "test") and args.args:
         parser.error(f"{args.mode} takes no additional arguments")
+    if args.mode == "round-robin":
+        tournament = round_robin_args(args.args)
 
     env = os.environ.copy()
     if not shutil.which("cargo") and sys.platform == "win32":
@@ -87,10 +147,27 @@ def main():
                                      for arg in rest):
                 parser.error("choose one of --against or --baseline")
             if known.against and "--help" not in rest and "-h" not in rest:
-                path, commit = historical_engine(known.against, directory, env, cargo,
-                                                 flags, library, extension)
+                try:
+                    commit = resolve_commit(known.against)
+                except ValueError as error:
+                    parser.error(str(error))
+                path = historical_engine(commit, directory, env, cargo, flags, library, extension)
                 rest.extend(["--baseline", str(path), "--baseline-commit", commit])
             command.extend([str(ROOT / "arena" / "selfplay.py"), *rest])
+        elif args.mode == "round-robin":
+            command.extend([str(ROOT / "arena" / "round_robin.py"),
+                            "--nodes", str(tournament.nodes), "--pairs", str(tournament.pairs),
+                            "--jobs", str(tournament.jobs), "--seed", str(tournament.seed),
+                            "--out", str(tournament.out.resolve())])
+            if tournament.opponents:
+                command.extend(["--opponents", str(tournament.opponents)])
+            for kind, name, value in tournament.entries:
+                path = value
+                if kind == "against":
+                    path = historical_engine(value, directory, env, cargo, flags, library, extension)
+                    command.extend(["--engine-commit", f"{name}={value}"])
+                command.extend(["--engine", f"{name}={path}"])
+            command.extend(["--engine", f"current={Path(directory) / extension}"])
         elif args.mode == "test":
             env["QT_QPA_PLATFORM"] = "offscreen"
             command.extend(["-m", "unittest", "discover", "-s", str(ROOT / "test"),

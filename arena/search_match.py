@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import random
@@ -36,7 +37,7 @@ def load_engine(path, alias="opponent"):
     if path.suffix.lower() not in (".pyd", ".so") or not path.is_file():
         raise ValueError("Expected an existing .pyd or .so file")
     spec = importlib.util.spec_from_file_location(f"{alias}.ruspy_city", path.resolve())
-    if not spec or not spec.loader:
+    if not spec or not isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
         raise ValueError("Unable to load extension on this platform")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

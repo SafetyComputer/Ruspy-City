@@ -1,6 +1,6 @@
 # Ruspy City
 
-A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine, Expert v4. This experimental build improves endgame search efficiency. Its overall strength gain against v3 remains uncertain. [中文使用说明、棋谱和测试结果](EXPERT.md)
+A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine, Expert v5. This experimental build revises root search and move ordering. It runs faster than v4 on the test machine at equal node caps. The matches have yet to establish a strength gain. [中文使用说明、棋谱和测试结果](EXPERT.md)
 
 ## Play on Windows
 
@@ -27,7 +27,7 @@ The only direct application dependencies are PySide6 and PySide6-Fluent-Widgets.
 
 ## Review a game
 
-With the Rust toolchain and dependencies available, run `python run_expert.py review path/to/game.abc --nodes 250000`. Add `--output report.json` to keep the analysis. Each row shows the actual and suggested moves, followed by the engine score for the player to move and the completed search depth. A flagged reply is a position to investigate with a larger budget. Selective search can miss a defence.
+With the Rust toolchain and dependencies available, run `python run_expert.py review path/to/game.abc --nodes 250000`. Add `--output report.json` to keep the analysis. Each row shows the actual and suggested moves, followed by the engine score for the player to move and the depth reached for that move. A completed root comparison can change the move even if the iteration ends early. A flagged reply is a position to investigate with a larger budget. Selective search can miss a defence.
 
 ## Run a self-play experiment
 
@@ -37,6 +37,8 @@ Run from a Git checkout with a populated Cargo cache. Use a fresh output directo
 python run_expert.py league --against 84e012e --seed 301773 --pairs 8 --nodes 20000 --verify-pairs 128 --verify-nodes 150000 --jobs 4 --out target/league-01
 python arena/report.py target/league-01/verify/match.json
 ```
+
+To compare multiple local builds on identical openings, run `python run_expert.py round-robin --against v3=84e012e --against v4=2abc48c --seed 1729 --pairs 24 --nodes 68000 --jobs 4 --out target/round-01`. The current checkout joins automatically. Use `--green-to-move` with `league` to generate odd-length openings.
 
 Each opening is played with colors swapped. Only the candidate selected during screening faces the separate verification set. The engine also accepts one JSON request per line via `python run_expert.py bot --nodes 150000`. See [the league and bot protocol](arena/README.md) and [results and limitations](EXPERT.md).
 

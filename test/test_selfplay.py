@@ -37,6 +37,23 @@ class LeagueTests(unittest.TestCase):
             self.assertFalse(game.game_over())
             self.assertIn(key(game), seen)
 
+    def test_green_moves_first_after_odd_prefix(self):
+        options = dict(green_to_move=True)
+        odd = selfplay.generate(Game, "17/verify", 6, set(), **options)
+        self.assertEqual(list(map(len, odd)), [5, 9, 7, 11, 9, 13])
+        self.assertEqual(odd, selfplay.generate(Game, "17/verify", 6, set(), **options))
+        even = selfplay.generate(Game, "17/verify", 6, set())
+        for i, (blue, green) in enumerate(zip(even, odd)):
+            n = len(blue) - 4 * (i % 2)
+            self.assertEqual(blue[:n], green[:n])
+        pair = [search_match.play_game(Game, Game, odd[0], 0, side, 1024, 1024)
+                for side in range(2)]
+        self.assertEqual(pair[0]["Moves"], pair[1]["Moves"])
+        self.assertEqual(summarize(pair)["candidate"]["points"], 1)
+        for record in pair:
+            remaining = len(record["Moves"]) - len(odd[0])
+            self.assertEqual(list(map(len, record["depths"])), [remaining // 2, (remaining + 1) // 2])
+
     def test_pairing_repeatability_and_no_overwrite(self):
         settings = {"nodes": 1024, "other_nodes": 1024, "openings": [0, 1]}
         suite = [(), (80, 19)]
@@ -87,6 +104,33 @@ class LeagueTests(unittest.TestCase):
         self.assertEqual(cost, openings("same-cost-150k"))
         keys = {selfplay.position_key(position(p)) for p in first + high + cost}
         self.assertEqual(len(keys), 128 + 32 + 80)
+
+    def test_v5_suites_and_green_controls(self):
+        root = Path(__file__).resolve().parents[1] / "arena" / "results" / "v5"
+        seen = set()
+        for rival in ("v3", "v4"):
+            def suite(label):
+                data = json.loads((root / f"{rival}-{label}.json").read_text(encoding="utf-8"))
+                settings = data["settings"]
+                self.assertEqual(settings["baseline_engine"], f"expert-{rival}")
+                self.assertEqual(settings["engine"], "expert-v5")
+                self.assertEqual(settings.get("green_to_move", False), label.startswith("green"))
+                return [g["prefix"] for g in data["games"] if g["search_color"] == "Blue"]
+
+            high = suite("holdout-4m")
+            self.assertEqual(high, suite("same-4m-150k"))
+            stats = [("holdout-150k", 128), ("calibrated", 80), ("holdout-4m", 32),
+                     ("green-150k", 128)]
+            if rival == "v4":
+                stats.append(("green-repeat-150k", 128))
+            for label, count in stats:
+                prefixes = suite(label)
+                self.assertEqual(len(prefixes), count)
+                for prefix in prefixes:
+                    self.assertEqual(len(prefix) % 2, int(label.startswith("green")))
+                    key = selfplay.position_key(position(prefix))
+                    self.assertNotIn(key, seen)
+                    seen.add(key)
 
     def test_direction_and_constant_scores(self):
         report = {"pairs": 30, "candidate_score_ci95": None,

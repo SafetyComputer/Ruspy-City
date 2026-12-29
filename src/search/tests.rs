@@ -263,7 +263,7 @@ fn distances(pos: Position, start: u8, obstacle: u8) -> [i32; 64] {
     distance
 }
 
-fn reference_eval(pos: Position) -> i32 {
+fn reference_eval(pos: Position, leaf: bool) -> i32 {
     let a = distances(pos, pos.us, pos.them);
     let b = distances(pos, pos.them, pos.us);
     let mut total = 0;
@@ -283,23 +283,18 @@ fn reference_eval(pos: Position) -> i32 {
                 }
             }
         }
-        total += sign * 90 * (degrees / 2 - cells + 1);
+        total += sign * (if leaf { 180 } else { 90 }) * (degrees / 2 - cells + 1);
     }
-    for (sq, (us, them)) in a.into_iter().zip(b).enumerate() {
+    for (us, them) in a.into_iter().zip(b) {
         if us == 100 && them == 100 {
             continue;
         }
-        // Count the squares that can only be reached through a token.
-        total -= 20 * (i32::from(us < 100) - i32::from(them < 100));
         let lead = them - us;
         total += lead.signum() * [0, 11, 21, 35][lead.unsigned_abs().min(3) as usize];
         let turns = (them + 2) / 3 - (us + 2) / 3;
-        let degree = pos.expand(1u64 << sq).count_ones() - 1;
-        if degree >= 3 {
-            total += 40 * turns.signum();
-        }
         total += if turns == 0 { 12 } else { 20 * turns.signum() };
         for (d, w) in [(1, 4), (2, 4), (3, 6)] {
+            let w = if leaf { -2 * w } else { w };
             total += w * (i32::from(us <= d) - i32::from(them <= d));
         }
     }
@@ -315,14 +310,20 @@ fn turn_races_and_leaf_bounds() {
             let mut game = Game::new(w, h);
             while !game.game_over() {
                 let (layout, pos) = Layout::from_game(&game);
-                let eval = pos.evaluate();
-                assert_eq!(eval, reference_eval(pos));
+                for (weights, leaf) in [(Weights::LEAF, true), (Weights::LOCAL, false)] {
+                    let want = reference_eval(pos, leaf);
+                    assert_eq!(pos.evaluate(weights), want);
+                    assert_eq!(pos.scalar_eval(weights), want);
+                }
+                let weights = Weights::LEAF;
+                let eval = pos.evaluate(weights);
                 let horizon = pos
                     .actions((pos.right, pos.down))
                     .map(|mv| pos.play(mv).terminal(1).map_or(eval, |score| -score))
                     .max()
                     .unwrap();
                 let mut search = Search {
+                    leader: None,
                     layout,
                     full_width: false,
                     table: vec![Entry::default(); 16],
@@ -358,4 +359,48 @@ fn territory_resilience_distinguishes_equal_area() {
         ..open
     };
     assert_eq!(cut.cycles(0x0303), 0);
+}
+
+#[test]
+fn completed_root_comparison_survives_a_later_abort() {
+    let game = Game::new(7, 7);
+    for (budget, changed) in [(6_000, false), (8_000, true)] {
+        let (mut search, pos, _, _) = root(&game, budget).unwrap();
+        for depth in 1..=4 {
+            let (score, mv) = search.negamax(pos, depth, 0, -INF, INF).unwrap();
+            search.leader = Some((score, mv, depth));
+        }
+        let previous = search.leader.unwrap();
+        assert!(search.negamax(pos, 5, 0, -INF, INF).is_none());
+        let (score, mv, depth) = search.leader.unwrap();
+        assert_eq!(mv != previous.1, changed);
+        assert_eq!(depth, if changed { 5 } else { 4 });
+        let entry = search.table[pos.index(search.table.len())];
+        assert!(entry.pos != pos || entry.depth < 5);
+        let answer = analyse(&game, budget).unwrap();
+        assert_eq!(
+            (answer.mv, answer.score, answer.depth),
+            (mv.to_move(), score, depth)
+        );
+        assert_eq!(answer.nodes, budget);
+    }
+}
+
+#[test]
+fn root_can_prefer_an_immediate_draw_when_the_incumbent_fails() {
+    // Two 3x3 rooms joined by one edge. The previous choice closes
+    // another edge instead. The draw is scored before any child is visited.
+    let game = Game::new(6, 3);
+    let (mut search, mut pos, _, _) = root(&game, 1024).unwrap();
+    pos.right &= !((1 << 2) | (1 << 18));
+    pos.us = 10;
+    let draw = Action(pos.us * 4 + 3);
+    assert_eq!(pos.play(draw).terminal(1), Some(0));
+    let incumbent = Action(2);
+    assert_eq!(pos.play(incumbent).terminal(1), None);
+    // A two-node budget completes exactly one nonterminal child.
+    search.limit = 2;
+    search.leader = Some((1, incumbent, 0));
+    assert_eq!(search.negamax(pos, 1, 0, -INF, INF), None);
+    assert_eq!(search.leader, Some((0, draw, 1)));
 }

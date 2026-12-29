@@ -313,7 +313,8 @@ impl PyGame {
             .collect()
     }
 
-    /// (action, score for the side to move, completed depth, nodes visited)
+    /// (action, score for the side to move, selected move depth, nodes visited)
+    /// The final comparison can finish before all root siblings are searched.
     #[pyo3(signature = (nodes=4_000_000))]
     fn search_analysis(&self, py: Python, nodes: u64) -> PyResult<(i32, i32, u8, u64)> {
         let result = py
@@ -364,7 +365,7 @@ impl PyGame {
 
 #[pymodule]
 fn ruspy_city(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("ENGINE_VERSION", "expert-v4")?;
+    m.add("ENGINE_VERSION", "expert-v5")?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyMove>()?;
     Ok(())

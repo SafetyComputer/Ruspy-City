@@ -122,7 +122,8 @@ class ExpertTests(unittest.TestCase):
                         for side, visits in enumerate(record["nodes"]):
                             # An opening can allow a win before the other side moves.
                             searches = len(record["depths"][side])
-                            self.assertEqual(searches, len(moves[len(prefix) + side::2]))
+                            first = len(prefix) + (side - len(prefix)) % 2
+                            self.assertEqual(searches, len(moves[first::2]))
                             self.assertGreaterEqual(visits, searches)
                             key = "nodes" if side == int(color == "Green") else "other_nodes"
                             budget = match["settings"].get(key, match["settings"]["nodes"])

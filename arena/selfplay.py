@@ -31,11 +31,12 @@ def position_key(game):
     return min(normal, reflected)
 
 
-def generate(reference, seed, count, seen):
+def generate(reference, seed, count, seen, *, green_to_move=False):
     """Build a fixed suite without consulting any challenger.
 
     Alternate random prefixes and prefixes finished by shallow self-play.
-    Reject trivially decided positions, including immediate wins.
+    Reject trivially decided positions, including immediate wins. With
+    green_to_move add one random ply before any reference continuation.
     """
     result = []
     for index in range(count):
@@ -43,7 +44,7 @@ def generate(reference, seed, count, seen):
         for _ in range(200):
             game = reference(7, 7)
             moves = []
-            random_plies = 4 + 2 * ((index // 2) % 3)
+            random_plies = 4 + 2 * ((index // 2) % 3) + int(green_to_move)
             for ply in range(random_plies + 4 * (index % 2)):
                 if ply < random_plies:
                     action = rng.choice(sorted(game.get_available_actions()))
@@ -147,6 +148,8 @@ def main():
                         help="replay a previous calibration with a fixed cap")
     parser.add_argument("--calibrate", action="store_true", help="estimate equal CPU cost in verification")
     parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--green-to-move", action="store_true",
+                        help="add one random ply so Green makes the first free decision")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--out", type=Path, required=True, help="new experiment directory")
     args = parser.parse_args()
@@ -173,13 +176,20 @@ def main():
     # Commit to all prefixes before screening. Calibration and verification
     # are disjoint even if a replay uses an explicit candidate budget.
     seen = set()
-    screen = generate(baseline, f"{args.seed}/screen", args.pairs, seen)
-    verify = generate(baseline, f"{args.seed}/verify", args.verify_pairs, seen)
+
+    def suite(stage, count):
+        return generate(baseline, f"{args.seed}/{stage}", count, seen,
+                        green_to_move=args.green_to_move)
+
+    screen = suite("screen", args.pairs)
+    verify = suite("verify", args.verify_pairs)
     args.out.mkdir(parents=True)
     write_new(args.out / "openings.json", {"screen": screen, "verify": verify})
     common = {"seed": args.seed, "jobs": args.jobs, "opponent": "baseline",
               "baseline_sha256": fingerprint(args.baseline)}
 
+    if args.green_to_move:
+        common["green_to_move"] = True
     if args.baseline_commit:
         common["baseline_commit"] = args.baseline_commit
 
@@ -197,7 +207,7 @@ def main():
                 "screen_scores": [s["candidate"]["score_rate"] for s in screens]}
     cap = args.verify_candidate_nodes or args.verify_nodes
     if args.calibrate:
-        probes = generate(baseline, f"{args.seed}/calibrate", 10, seen)
+        probes = suite("calibrate", 10)
         cap, ratios = calibration(engines[best][0], baseline, probes, args.verify_nodes)
         selected.update(calibration_prefixes=probes, calibration_ratios=ratios)
     selected["verification_nodes"] = cap

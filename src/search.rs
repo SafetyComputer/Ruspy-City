@@ -128,6 +128,26 @@ impl Layout {
     }
 }
 
+// At the horizon, weigh independent routes heavily. For ordering at
+// depths two and three, favor immediate reach so that tactical responses
+// are tried before the tail of the move list can be skipped.
+#[derive(Clone, Copy)]
+struct Weights {
+    reach: i32,
+    cycle: i32,
+}
+
+impl Weights {
+    const LEAF: Self = Self {
+        reach: -2,
+        cycle: 180,
+    };
+    const LOCAL: Self = Self {
+        reach: 1,
+        cycle: 90,
+    };
+}
+
 impl Position {
     #[inline(always)]
     fn expand(self, set: u64) -> u64 {
@@ -199,7 +219,75 @@ impl Position {
         (horizontal + vertical) as i32 - region.count_ones() as i32 + 1
     }
 
-    fn evaluate(self) -> i32 {
+    // Each SSE2 lane represents one player's cumulative flood. The same
+    // shifts work for both players and crossing the opposing token is forbidden.
+    #[cfg(target_arch = "x86_64")]
+    fn evaluate(self, weights: Weights) -> i32 {
+        use std::arch::x86_64::*;
+
+        // SAFETY: SSE2 is part of the x86-64 baseline. No memory is accessed
+        // through intrinsics; all masks are in registers.
+        unsafe {
+            // Exchange the two 64-bit lanes.
+            let swap = |x| _mm_shuffle_epi32::<0x4e>(x);
+            let low = |x| _mm_cvtsi128_si64(x) as u64;
+            let high = |x| low(swap(x));
+            let diff = |x| balance(low(x), high(x));
+            let union = |x| low(_mm_or_si128(x, swap(x)));
+            let r = _mm_set1_epi64x(self.right as i64);
+            let d = _mm_set1_epi64x(self.down as i64);
+            let mut x = _mm_set_epi64x(1i64 << self.them, 1i64 << self.us);
+            let blocked = swap(x);
+            let zero = _mm_setzero_si128();
+            let (mut px, mut one, mut two, mut three) = (zero, zero, zero, zero);
+            let mut step = || {
+                let right = _mm_slli_epi64::<1>(_mm_and_si128(x, r));
+                let left = _mm_and_si128(_mm_srli_epi64::<1>(x), r);
+                let down = _mm_slli_epi64::<8>(_mm_and_si128(x, d));
+                let up = _mm_and_si128(_mm_srli_epi64::<8>(x), d);
+                let added = _mm_or_si128(_mm_or_si128(right, left), _mm_or_si128(down, up));
+                let nx = _mm_andnot_si128(blocked, _mm_or_si128(x, added));
+                let ny = swap(nx);
+                // Leads of at least one, two and three individual steps.
+                one = _mm_or_si128(one, _mm_andnot_si128(ny, nx));
+                two = _mm_or_si128(two, _mm_andnot_si128(ny, x));
+                three = _mm_or_si128(three, _mm_andnot_si128(ny, px));
+                let done = union(x) == union(px);
+                px = x;
+                x = nx;
+                (nx, done)
+            };
+            let (mut score, mut early, mut first) = (0, zero, true);
+            loop {
+                let (x1, _) = step();
+                let (x2, _) = step();
+                let (x3, done) = step();
+                if first {
+                    score += weights.reach * (4 * (diff(x1) + diff(x2)) + 6 * diff(x3));
+                    first = false;
+                }
+                // A lead at a multiple of three is a lead in whole turns.
+                early = _mm_or_si128(early, _mm_andnot_si128(swap(x3), x3));
+                if done {
+                    score += 12 * union(x3).count_ones() as i32;
+                    break;
+                }
+            }
+            // Each reachable cell starts at +12. A full-turn lead
+            // raises this to +20 or lowers it to -20.
+            score += 8 * low(early).count_ones() as i32 - 32 * high(early).count_ones() as i32;
+            let resilience = self.cycles(low(one)) - self.cycles(high(one));
+            score + weights.cycle * resilience + 11 * diff(one) + 10 * diff(two) + 14 * diff(three)
+        }
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    fn evaluate(self, weights: Weights) -> i32 {
+        self.scalar_eval(weights)
+    }
+
+    #[cfg(any(test, not(target_arch = "x86_64")))]
+    fn scalar_eval(self, weights: Weights) -> i32 {
         // Race two flood fills, blocking the opposing token. Track both
         // individual steps and whole turns. A square both players can
         // reach on the same turn has extra value to the player on move.
@@ -210,12 +298,7 @@ impl Position {
         let (mut two, mut two_opp) = (0, 0);
         let (mut three, mut three_opp) = (0, 0);
         let mut claimed = a | b;
-        // A junction has at least three open incident edges. Count it
-        // only for the player who can reach it a whole turn earlier.
-        let (l, r) = (self.right << 1, self.right);
-        let (u, d) = (self.down << 8, self.down);
-        let junctions = (l & r & (u | d)) | (u & d & (l | r));
-        let mut score = 40 * balance(a & junctions, b & junctions);
+        let mut score = 0;
         let mut step = || {
             let nx = self.expand(x) & !b;
             let ny = self.expand(y) & !a;
@@ -241,38 +324,22 @@ impl Position {
             let (x2, y2, _) = step();
             let (x3, y3, done) = step();
             if first {
-                score += 4 * (balance(x1, y1) + balance(x2, y2)) + 6 * balance(x3, y3);
+                score +=
+                    weights.reach * (4 * (balance(x1, y1) + balance(x2, y2)) + 6 * balance(x3, y3));
                 first = false;
             }
             let turn = !claimed;
-            let gates = turn & junctions;
-            score += 40 * balance(x3 & gates, y3 & gates);
             score += 20 * balance(x3 & turn, y3 & turn) + 12 * (x3 & y3 & turn).count_ones() as i32;
             if done {
                 break;
             }
             claimed = x3 | y3;
         }
-        // The union stops growing before each player has explored their
-        // whole side. Finish the two floods with the opposing token blocked.
-        // The difference is exactly the net size of the pockets behind the
-        // occupied articulation points. Discount that apparent territory:
-        // leaving the bottleneck can expose the whole pocket in one turn.
-        while x != px {
-            px = x;
-            x = self.expand(x) & !b;
-        }
-        while y != py {
-            py = y;
-            y = self.expand(y) & !a;
-        }
-        score -= 20 * balance(x, y);
-
         // Every shortest path to a strictly closer cell stays in our
         // region. Independent cycles reward alternate routes through it.
         let resilience = self.cycles(won | a) - self.cycles(lost | b);
         score
-            + 90 * resilience
+            + weights.cycle * resilience
             + 11 * balance(won, lost)
             + 10 * balance(two, two_opp)
             + 14 * balance(three, three_opp)
@@ -339,6 +406,8 @@ impl Position {
 }
 
 struct Search {
+    // Completed root comparisons only. Never written to the table on abort.
+    leader: Option<(i32, Action, u8)>,
     layout: Layout,
     full_width: bool,
     table: Vec<Entry>,
@@ -356,7 +425,7 @@ pub(super) struct Analysis {
 
 impl Search {
     // Stop on a fixed node count, propagating cancellation without storing
-    // incomplete bounds or replacing the last completed root iteration.
+    // incomplete bounds. Only finished root comparisons can change the move.
     fn negamax(
         &mut self,
         pos: Position,
@@ -402,7 +471,7 @@ impl Search {
                 let mv = pos.actions((pos.right, pos.down)).next().unwrap();
                 return Some((-pos.play(mv).terminal(ply + 1).unwrap(), mv));
             }
-            let score = pos.evaluate();
+            let score = pos.evaluate(Weights::LEAF);
             if score >= beta {
                 return Some((score, Action::NONE));
             }
@@ -450,6 +519,13 @@ impl Search {
             return Some((WIN - ply as i32 - 3, choice));
         }
 
+        // A failed proof can evict the root entry. Compare the incumbent
+        // first even then. Terminal alternatives were scored above.
+        if ply == 0 && !self.full_width {
+            if let Some((_, incumbent, _)) = self.leader {
+                hash_move = incumbent;
+            }
+        }
         let [killer, second] = self.killers[ply];
         let preferred = [hash_move, killer, second];
         let mut ordered = [0i32; 100];
@@ -471,7 +547,11 @@ impl Search {
                     let key = if depth == 1 {
                         0
                     } else {
-                        pos.play(mv).evaluate()
+                        pos.play(mv).evaluate(if depth <= 3 {
+                            Weights::LOCAL
+                        } else {
+                            Weights::LEAF
+                        })
                     };
                     ordered[count] = (key << 8) | i32::from(mv.0);
                     count += 1;
@@ -504,11 +584,20 @@ impl Search {
                     // Reduce in pairs: evaluations at odd and even horizons
                     // differ substantially because the last mover can run
                     // three steps. Recheck improvements at full depth.
+                    // Search more root alternatives at full depth. Inside
+                    // the tree spend the saved nodes on the leading lines.
+                    let rank = if ply == 0 {
+                        tried.saturating_sub(4)
+                    } else {
+                        tried
+                    };
                     let reduction = if self.full_width {
                         0
-                    } else if tried >= 9 && depth >= 5 {
+                    } else if rank >= 10 && depth >= 7 {
+                        6
+                    } else if rank >= 5 && depth >= 5 {
                         4
-                    } else if tried >= 3 && depth >= 3 {
+                    } else if rank >= 2 && depth >= 3 {
                         2
                     } else {
                         0
@@ -529,6 +618,17 @@ impl Search {
                 if value > best {
                     best = value;
                     choice = mv;
+                }
+                // Only a finished comparison can replace the incumbent.
+                // An immediate draw may itself be either contender. A losing
+                // line cannot establish a loss before all replies are in.
+                if ply == 0
+                    && !self.full_width
+                    && hash_move != Action::NONE
+                    && choice != hash_move
+                    && best > -WIN + MAX_PLY as i32
+                {
+                    self.leader = Some((best, choice, depth));
                 }
                 alpha = alpha.max(best);
                 if alpha >= beta {
@@ -578,7 +678,9 @@ fn root(game: &Game, limit: u64) -> Result<(Search, Position, u8, i32), &'static
     // Edges in empty pockets are permanently unreachable. Close endgames
     // use full-width search, with the same deterministic budget.
     let remaining = ((active & pos.right).count_ones() + (active & pos.down).count_ones()) as u8;
+    let cycles = pos.cycles(active);
     let search = Search {
+        leader: None,
         full_width: remaining <= 12,
         layout,
         table: vec![
@@ -589,7 +691,7 @@ fn root(game: &Game, limit: u64) -> Result<(Search, Position, u8, i32), &'static
         nodes: 0,
         limit,
     };
-    Ok((search, pos, remaining, pos.cycles(active)))
+    Ok((search, pos, remaining, cycles))
 }
 
 // Each turn removes at least one active edge. At this depth every path
@@ -617,7 +719,6 @@ pub(super) fn solve(
 
 pub(super) fn analyse(game: &Game, limit: u64) -> Result<Analysis, &'static str> {
     let (mut search, pos, remaining, cycles) = root(game, limit)?;
-    let mut result = None;
     for depth in 1..=remaining {
         // Depth one has no selective pruning and provides a fallback.
         // Try a direct proof with a fraction of the same node budget.
@@ -628,19 +729,21 @@ pub(super) fn analyse(game: &Game, limit: u64) -> Result<Analysis, &'static str>
             search.limit = limit;
             search.full_width = remaining <= 12;
             if let Some((score, action)) = proof {
-                result = Some((score, action, remaining));
+                search.leader = Some((score, action, remaining));
                 break;
             }
         }
         let Some((score, action)) = search.negamax(pos, depth, 0, -INF, INF) else {
+            // A completed head-to-head comparison may have improved the
+            // last iteration. Unfinished siblings never enter the table.
             break;
         };
-        result = Some((score, action, depth));
+        search.leader = Some((score, action, depth));
         if score.abs() >= WIN - MAX_PLY as i32 {
             break;
         }
     }
-    let (score, action, depth) = result.ok_or("No completed iteration")?;
+    let (score, action, depth) = search.leader.ok_or("No completed iteration")?;
     Ok(Analysis {
         mv: action.to_move(),
         score,
