@@ -40,7 +40,7 @@ def main():
     flags = ["--release", "--locked", "--offline", "--lib"]
     subprocess.run([cargo, "build", *flags], cwd=ROOT, env=env, check=True)
     if args.mode == "test":
-        subprocess.run([cargo, "test", *flags, "search::", "--", "--nocapture"],
+        subprocess.run([cargo, "test", *flags, "--", "--nocapture"],
                        cwd=ROOT, env=env, check=True)
 
     # Keep Python's extension loader away from any older installed wheel.

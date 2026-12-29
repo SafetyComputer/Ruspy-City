@@ -1,27 +1,25 @@
 # coding:utf-8
 import ctypes
-import os
 import sys
 
-from PySide6.QtCore import QUrl, QEventLoop, QTimer, QSize
-from PySide6.QtGui import QIcon, QDesktopServices
+from PySide6.QtCore import QEventLoop, QTimer, QSize, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
-from qfluentwidgets import SplashScreen, FluentIcon, NavigationItemPosition, MessageBox, isDarkTheme, \
+from qfluentwidgets import SplashScreen, FluentIcon, NavigationItemPosition, isDarkTheme, \
     MSFluentWindow
 
-from app.common import *
-from app.view import *
+from app.common import MyFluentIcon, signalBus
+from app.view import HomeInterface, PlayInterface, SettingInterface
 
-base_dir = os.path.dirname(os.path.abspath(__file__))
 import resources.resources
 
 
 class Window(MSFluentWindow):
 
-    def __init__(self):
+    def __init__(self, *, hidden=False):
         super().__init__()
-
-
+        if hidden:
+            self.setAttribute(Qt.WA_DontShowOnScreen)
 
         # create sub interface
         self.homeInterface = HomeInterface('Home', self)
@@ -44,14 +42,6 @@ class Window(MSFluentWindow):
         self.addSubInterface(self.homeInterface, FluentIcon.HOME, 'Home')
         self.addSubInterface(self.playInterface, MyFluentIcon.GRID, 'Play')
 
-        # add custom widget to bottom
-        # self.navigationInterface.addWidget(
-        #     routeKey='avatar',
-        #     widget=NavigationAvatarWidget('zhiyiYo', ':/logo/icon.png'),
-        #     onClick=self.showMessageBox,
-        #     position=NavigationItemPosition.BOTTOM,
-        # )
-
         self.addSubInterface(self.settingInterface, FluentIcon.SETTING, 'Settings',
                              position=NavigationItemPosition.BOTTOM)
 
@@ -59,7 +49,7 @@ class Window(MSFluentWindow):
 
         self.resize(900, 700)
         self.setWindowIcon(QIcon(':/logo/icon.ico'))
-        self.setWindowTitle('Alpha Besieged City')
+        self.setWindowTitle('Ruspy City')
 
         desktop = QApplication.screens()[0].availableGeometry()
         w, h = desktop.width(), desktop.height()
@@ -72,18 +62,6 @@ class Window(MSFluentWindow):
 
     def connectSignalToSlot(self):
         signalBus.micaEnableChanged.connect(self.setMicaEffectEnabled)
-
-    def showMessageBox(self):
-        box = MessageBox(
-            '支持作者🥰',
-            '个人开发不易，如果这个项目帮助到了您，可以考虑请作者喝一瓶快乐水🥤。您的支持就是作者开发和维护项目的动力🚀',
-            self
-        )
-        box.yesButton.setText('来啦老弟')
-        box.cancelButton.setText('下次一定')
-
-        if box.exec():
-            QDesktopServices.openUrl(QUrl("https://afdian.net/a/zhiyiYo"))
 
     def setMicaEffectEnabled(self, isEnabled: bool):
         """ set whether the mica effect is enabled, only available on Win11 """
@@ -103,6 +81,9 @@ class Window(MSFluentWindow):
 if __name__ == '__main__':
     if sys.platform == 'win32':
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("myappid")
+    if len(sys.argv) == 3 and sys.argv[1] == "--smoke-test":
+        from app.smoke import smoke_test
+        sys.exit(smoke_test(Window, sys.argv[2]))
     app = QApplication(sys.argv)
     w = Window()
-    app.exec()
+    sys.exit(app.exec())

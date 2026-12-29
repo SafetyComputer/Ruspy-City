@@ -1,11 +1,11 @@
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QShortcut, QKeySequence
-from PySide6.QtWidgets import QHBoxLayout, QStackedWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QShortcut, QKeySequence
+from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import PushButton, FluentIcon, TabBar, InfoBar, RoundMenu, Action, \
     TransparentDropDownToolButton
 
 from app.common import MyFluentIcon
-from app.widgets import *
+from app.widgets import BoardWidget, StepCard
 
 
 class PlayInterface(QWidget):
@@ -80,7 +80,6 @@ class PlayInterface(QWidget):
     def initTab(self):
         # add tab
         self.addTab(FluentIcon.PEOPLE, 'Game #0')
-        self.board_interface.setCurrentWidget(self.findChild(BoardWidget, "Game #0"))
 
         self.tab_bar.setMovable(False)
         self.tab_bar.setTabMaximumWidth(200)
@@ -94,30 +93,15 @@ class PlayInterface(QWidget):
 
         self.menu = RoundMenu(parent=self)
         self.menu.addAction(Action(FluentIcon.PEOPLE, 'Friend', triggered=self.onAddFriendTab, shortcut='Ctrl+N'))
-        submenu = RoundMenu("Robot", self)
-        submenu.setIcon(FluentIcon.ROBOT)
-        submenu.addActions([
-            Action(FluentIcon.ROBOT, 'Random', triggered=lambda: self.onAddRobotTab("Random")),
-            Action(FluentIcon.ROBOT, 'Max Territory', triggered=lambda: self.onAddRobotTab("Max Territory")),
-            Action(FluentIcon.ROBOT, 'Max Diff Sigmoid Territory',
-                   triggered=lambda: self.onAddRobotTab("Max Diff Sigmoid Territory")),
-            Action(FluentIcon.ROBOT, 'Max Percent Sigmoid Territory',
-                   triggered=lambda: self.onAddRobotTab("Max Percent Sigmoid Territory")),
-            Action(FluentIcon.ROBOT, 'MiniMax', triggered=self.onAddMinimaxTab),
-        ])
-
-        self.menu.addMenu(submenu)
-        self.menu.addAction(Action(MyFluentIcon.CHIP, 'MCTS', triggered=self.onAddMCTSTab))
-        self.menu.addAction(Action(MyFluentIcon.CHIP, 'Minimax', triggered=self.onAddMinimaxTab))
-        expert = RoundMenu("Expert", self)
-        expert.setIcon(MyFluentIcon.CHIP)
-        expert.addActions([
+        self.expertMenu = RoundMenu("Expert", self)
+        self.expertMenu.setIcon(MyFluentIcon.CHIP)
+        self.expertMenu.addActions([
             Action("Play as Blue (first)", triggered=lambda: self.onAddExpertTab()),
             Action("Play as Green (second)", triggered=lambda: self.onAddExpertTab(ai_first=True)),
             Action("Deep · Play as Blue", triggered=lambda: self.onAddExpertTab(deep=True)),
             Action("Deep · Play as Green", triggered=lambda: self.onAddExpertTab(deep=True, ai_first=True)),
         ])
-        self.menu.addMenu(expert)
+        self.menu.addMenu(self.expertMenu)
 
         self.tab_bar.addButton.setMenu(self.menu)
         self.tab_bar.addButton.setIconSize(QSize(12, 12))
@@ -125,7 +109,6 @@ class PlayInterface(QWidget):
 
         self.tab_bar.currentChanged.connect(self.onTabChanged)
         self.tab_bar.tabCloseRequested.connect(self.onTabClosed)
-        self.tab_bar.addButton.clicked.connect(self.onAddButtonClicked)
 
     def connectButtons(self):
         # A background search can finish after switching tabs. Only the
@@ -152,6 +135,8 @@ class PlayInterface(QWidget):
         for signal, slot in self._board_connections:
             signal.connect(slot)
         board.refreshSignal()
+        self.refreshSteps(board.history)
+        self.refreshActiveStep(board.current_step)
 
     def initShortcuts(self):
         self.short_left = QShortcut(QKeySequence(Qt.Key_Left), self)
@@ -186,18 +171,6 @@ class PlayInterface(QWidget):
     def onAddFriendTab(self):
         self.addTab(FluentIcon.PEOPLE)
 
-    def onAddRobotTab(self, robot):
-        self.addTab(FluentIcon.ROBOT)
-        self.board_interface.currentWidget().onSelectRobot(robot)
-
-    def onAddMCTSTab(self):
-        self.addTab(MyFluentIcon.CHIP)
-        self.board_interface.currentWidget().onEnableMCTS()
-
-    def onAddMinimaxTab(self):
-        self.addTab(MyFluentIcon.CHIP)
-        self.board_interface.currentWidget().onEnableMinimax()
-
     def onAddExpertTab(self, *, deep=False, ai_first=False):
         if not hasattr(self.board_interface.currentWidget().board.inner, "search_best_move"):
             InfoBar.error(title="Expert requires a newer Rust engine",
@@ -205,25 +178,23 @@ class PlayInterface(QWidget):
             return
         self.addTab(MyFluentIcon.CHIP)
         widget = self.board_interface.currentWidget()
-        widget.onEnableMinimax(nodes=16_000_000 if deep else 4_000_000)
+        widget.expert_nodes = 16_000_000 if deep else 4_000_000
         if ai_first:
-            widget.minimaxMove()
+            widget.expertMove()
 
     def addTab(self, icon, text=""):
         if not text:
             text = f'Game #{max([int(tab.routeKey().split("#")[1]) for tab in self.tab_bar.items]) + 1}'
         self.tab_bar.addTab(text, text, icon)
-        self.board_interface.addWidget(BoardWidget(text, self))
-        self.board_interface.setCurrentWidget(self.findChild(BoardWidget, text.replace(' ', '-')))
+        board = BoardWidget(text, self)
+        self.board_interface.addWidget(board)
+        self.board_interface.setCurrentWidget(board)
         self.tab_bar.setCurrentTab(text)
         self.connectButtons()
-        self.refreshSteps(self.board_interface.currentWidget().history)
 
     def onTabChanged(self, index: int):
-        objectName = self.tab_bar.currentTab().routeKey().replace(' ', '-')
-        self.board_interface.setCurrentWidget(self.findChild(BoardWidget, objectName))
+        self.board_interface.setCurrentIndex(index)
         self.connectButtons()
-        self.refreshSteps(self.board_interface.currentWidget().history)
 
     def onTabClosed(self, index: int):
         if self.tab_bar.count() == 1:
@@ -234,8 +205,12 @@ class PlayInterface(QWidget):
             )
             return
 
+        board = self.board_interface.widget(index)
+        if board.searching:
+            InfoBar.warning(title="Expert is thinking",
+                            content="Wait for this move before closing the tab.", parent=self)
+            return
+        # TabBar emits currentChanged with the *new* index during removal.
+        self.board_interface.removeWidget(board)
         self.tab_bar.removeTab(index)
-        self.board_interface.removeWidget(self.board_interface.widget(index))
-
-    def onAddButtonClicked(self):
-        self.menu.view.itemWidget(self.menu.view.item(1)).setFixedWidth(110)
+        board.deleteLater()

@@ -1,18 +1,13 @@
-import json
-import os
-import time
-
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QPainter, QGradient, QColor, QPen, QFont
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QApplication, QFileDialog
 from qfluentwidgets import InfoBar, FluentIcon, InfoBarPosition, StateToolTip, CardWidget, isDarkTheme
 
-from alphazero import ChessBoard
-from app.common import *
-from app.config import *
-from arena import *
+from app.common import ChessBoard, ExpertThread
+from app.common.records import load_moves, save_moves
+from app.config import BoardGridColorEnum, cfg
 
-# BLUE = (130, 175, 214)
+
 BLUE = (60, 144, 217)
 LIGHT_BLUE = tuple([int(255 - (255 - color) * 0.7) for color in BLUE])
 DARK_BLUE = tuple([int(color * 0.7) for color in BLUE])
@@ -29,7 +24,6 @@ class BoardWidget(CardWidget):
     onNotFirstMove = Signal(bool)
     onNotLastMove = Signal(bool)
     onSaveAvailable = Signal(bool)
-    onSkipAvailable = Signal(bool)
     onHistoryChanged = Signal(list)
     onStepChanged = Signal(int)
 
@@ -50,20 +44,13 @@ class BoardWidget(CardWidget):
         self.margin_size = (self.screen_size[0] - self.board_size) / 2 + self.padding_size
 
         self.board = ChessBoard(self.board_len)
-        self.active_player_pos_index = 0
         self.running = True
         self.mouse_pos = (0, 0)
 
-        self.robot = None
-
-        self.MCTS_enabled = False
-        self.aiThread = None
-        self.isAIThinking = False
+        self.expert_nodes = None
+        self.worker = None
         self.stateTooltip = None
-
-        self.minimax_enabled = False
-        self.minimaxThread = None
-        self.isMinimaxSearching = False
+        QApplication.instance().aboutToQuit.connect(self.waitForSearch)
 
         self.blue_final_territory = []
         self.green_final_territory = []
@@ -71,7 +58,6 @@ class BoardWidget(CardWidget):
         self.history = []
         self.current_step = 0
 
-        self.all_games = []
 
     def updateBoardSize(self):
         self.screen_size = self.size().width(), self.size().height()
@@ -100,17 +86,15 @@ class BoardWidget(CardWidget):
             self.drawPlayers(painter)
             self.drawActivePlayer(painter)
 
-            if not (self.isAIThinking or self.isMinimaxSearching):
+            if not self.searching:
                 self.drawActionPreview(painter)
         else:
             self.drawFinalTerritory(painter)
             self.drawDeadPlayer(painter)
 
-        self.refreshSignal()
-
     def drawBackground(self, painter):
         painter.setPen(Qt.NoPen)
-        grad = QGradient(eval("QGradient.Preset." + cfg.get(cfg.boardBackground).value))
+        grad = QGradient(getattr(QGradient.Preset, cfg.get(cfg.boardBackground).value))
         alpha = cfg.get(cfg.boardBackgroundAlpha)
         stops = grad.stops()
         for stop in stops:
@@ -121,7 +105,7 @@ class BoardWidget(CardWidget):
 
     def drawBoard(self, painter):
         painter.setPen(Qt.NoPen)
-        grad = QGradient(eval("QGradient.Preset." + cfg.get(cfg.boardGridColor).value))
+        grad = QGradient(getattr(QGradient.Preset, cfg.get(cfg.boardGridColor).value))
         alpha = cfg.get(cfg.boardGridAlpha)
         stops = grad.stops()
         for stop in stops:
@@ -196,7 +180,7 @@ class BoardWidget(CardWidget):
         :param scr: 屏幕
         :return:
         """
-        if self.board.state[4, 0, 0] == 1:
+        if self.board.blue_turn:
             painter.setPen(Qt.NoPen)
             painter.setBrush(QGradient(QGradient.Preset.Seashore))
             painter.drawEllipse(
@@ -254,10 +238,10 @@ class BoardWidget(CardWidget):
         move = self.board.action_to_pos[self.mouse_pos_to_action(pos_x, pos_y) // 4]
         wall = self.mouse_pos_to_action(pos_x, pos_y) % 4
 
-        destination = (self.board.player_pos[1 - int(self.board.state[4, 0, 0])][0] + move[0],
-                       self.board.player_pos[1 - int(self.board.state[4, 0, 0])][1] + move[1])
+        destination = (self.board.active_pos[0] + move[0],
+                       self.board.active_pos[1] + move[1])
 
-        active_player_color = BLUE if self.board.state[4, 0, 0] == 1 else GREEN
+        active_player_color = BLUE if self.board.blue_turn else GREEN
 
         if wall == 0:
             self.drawHorizontalWall(painter, active_player_color, destination[0] - 1, destination[1])
@@ -285,14 +269,14 @@ class BoardWidget(CardWidget):
         """
 
         available_positions = []
-        light_color = BLUE if self.board.state[4, 0, 0] == 1 else GREEN
+        light_color = BLUE if self.board.blue_turn else GREEN
 
         for action in self.board.available_actions:
             pos = (
                 self.board.action_to_pos[action // 4][0] +
-                self.board.player_pos[int(1 - self.board.state[4, 0, 0])][0],
+                self.board.active_pos[0],
                 self.board.action_to_pos[action // 4][1] +
-                self.board.player_pos[int(1 - self.board.state[4, 0, 0])][1]
+                self.board.active_pos[1]
             )
             if pos not in available_positions:
                 available_positions.append(pos)
@@ -352,9 +336,9 @@ class BoardWidget(CardWidget):
 
         for i in range(self.board_len):
             for j in range(self.board_len):
-                if self.board.state[2, i, j] == 1:
+                if self.board.state[2][i][j]:
                     self.drawHorizontalWall(painter, color, i, j)
-                if self.board.state[3, i, j] == 1:
+                if self.board.state[3][i][j]:
                     self.drawVerticalWall(painter, color, i, j)
 
     def drawHorizontalWall(self, painter: QPainter, color, pos_y, pos_x, width=0):
@@ -423,7 +407,7 @@ class BoardWidget(CardWidget):
         grid_y = (mouse_pos_y - self.margin_size[1]) // self.grid_size
         grid_x = (mouse_pos_x - self.margin_size[0]) // self.grid_size
 
-        active_pos = self.board.player_pos[int(1 - self.board.state[4, 0, 0])]
+        active_pos = self.board.active_pos
 
         move = grid_y - active_pos[0], grid_x - active_pos[1]
 
@@ -459,25 +443,19 @@ class BoardWidget(CardWidget):
         if event.buttons() == Qt.LeftButton:
             if not self.running:
                 return
-            if self.isAIThinking or self.isMinimaxSearching:
+            if self.searching:
                 return
 
             action = self.mouse_pos_to_action(event.x(), event.y())
             s = self.doAction(action)
             self.update()
 
-            if s and self.running:
-                if self.robot is not None:
-                    self.robotMove()
-                if self.MCTS_enabled:
-                    self.nnMove()
-                if self.minimax_enabled:
-                    self.minimaxMove()
+            if s and self.running and self.expert_nodes is not None:
+                self.expertMove()
 
     def refreshBoard(self):
         self.board.clear_board()
         self.running = True
-        self.active_player_pos_index = 0
         self.blue_final_territory = []
         self.green_final_territory = []
         for action in self.history[:self.current_step]:
@@ -487,11 +465,12 @@ class BoardWidget(CardWidget):
         self.update()
 
     def onRestart(self):
-        if self.isAIThinking or self.isMinimaxSearching:
+        if self.searching:
             return
 
         self.current_step = 0
         self.history = []
+        self.onHistoryChanged.emit(self.history)
         self.refreshBoard()
 
     def onPrevious(self):
@@ -507,10 +486,10 @@ class BoardWidget(CardWidget):
         self.setCurrentStep(len(self.history))
 
     def setCurrentStep(self, index):
-        if self.isAIThinking or self.isMinimaxSearching:
+        if self.searching:
             return
 
-        self.current_step = index
+        self.current_step = max(0, min(index, len(self.history)))
         self.refreshBoard()
 
     def onSave(self):
@@ -521,118 +500,42 @@ class BoardWidget(CardWidget):
                 parent=self)
             return
 
-        os.makedirs('./games', exist_ok=True)
-        t = time.strftime('%Y-%m-%d_%H-%M-%S', time.localtime(time.time()))
-        is_over, winner = self.board.is_game_over()
-        if is_over:
-            if winner == 0:
-                result = "Blue Win"
-            elif winner == 1:
-                result = "Green Win"
-            else:
-                result = "Draw"
-        else:
-            result = "Unfinished"
-
-        with open(f'./games/game_{t}.abc', 'w', encoding='utf-8') as f:
-            game_dict = {
-                "Time": t,
-                "Moves": self.history,
-                "Move Count": len(self.history),
-                "Result": result
-            }
-            json.dump(game_dict, f)
-
-        InfoBar.success(
-            title="Game Saved",
-            content=f"Game saved to log/board/",
-            parent=self.parent().parent(),
-        )
+        try:
+            path = save_moves(self.history)
+        except (OSError, ValueError) as error:
+            InfoBar.error(title="Save Failed", content=str(error), parent=self)
+            return
+        InfoBar.success(title="Game Saved", content=str(path.resolve()), parent=self)
 
     def onLoad(self):
-        if self.isAIThinking or self.isMinimaxSearching:
+        if self.searching:
             return
-
-        path = QFileDialog.getOpenFileName(
-            self, "Choose Game File", "games", "Alpha Besieged City Game (*.abc)")
-
-        if not path[0]:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose Game File", "games", "Ruspy City Game (*.abc)")
+        if not path:
             return
-
-        with open(path[0], 'r', encoding='utf-8') as f:
-            game_dict = json.load(f)
-            try:
-                self.history = game_dict["Moves"]
-                self.onHistoryChanged.emit(self.history)
-                self.current_step = 0
-                self.refreshBoard()
-            except Exception:
-                InfoBar.error(
-                    title="Load Failed",
-                    content="Can't load this game!",
-                    duration=2000,
-                    parent=self.parent().parent()
-                )
-            else:
-                InfoBar.success(
-                    title="Load Successfully",
-                    content=f"Loaded game with {len(self.history)} moves",
-                    duration=2000,
-                    parent=self.parent().parent(),
-                )
-
-    def onSelectRobot(self, text):
-        if text == "Random":
-            self.robot = Random(self.board)
-        elif text == "Max Territory":
-            self.robot = MaxTerritory(self.board)
-        elif text == "Max Sigmoid Territory":
-            self.robot = MaxSigmoidTerritory(self.board, K=2, B=2)
-        elif text == "Max Diff Sigmoid Territory":
-            self.robot = MaxDiffSigmoidTerritory(self.board, K=2, B=2)
-        elif text == "Max Percent Sigmoid Territory":
-            self.robot = MaxPercentSigmoidTerritory(self.board, K=2, B=2)
-        elif text == "Minimax":
-            self.robot = Minimax(self.board)
-
-    def onEnableMCTS(self):
-        self.aiThread = AIThread(
-            chessBoard=self.board,
-            parent=self
-        )
-        signalBus.modelChanged.connect(self.onRefreshMCTS)
-        self.aiThread.searchComplete.connect(self.onSearchComplete)
-        self.MCTS_enabled = True
-
-    def onEnableMinimax(self, *, nodes=None):
-        self.minimaxThread = MinimaxThread(
-            chessboard=self.board,
-            parent=self,
-            nodes=nodes,
-        )
-        self.minimaxThread.searchComplete.connect(self.onMinimaxSearchComplete)
-        self.minimax_enabled = True
-
-    def onRefreshMCTS(self):
-        if self.isAIThinking:
+        try:
+            moves = load_moves(path)
+        except (OSError, ValueError) as error:
+            InfoBar.error(title="Load Failed", content=str(error), parent=self)
             return
-        if not self.MCTS_enabled:
-            return
+        self.history = moves
+        self.current_step = 0
+        self.onHistoryChanged.emit(moves)
+        self.refreshBoard()
+        InfoBar.success(title="Game Loaded", content=f"{len(moves)} moves", parent=self)
 
-        self.aiThread = AIThread(
-            chessBoard=self.board,
-            parent=self
-        )
-        self.aiThread.searchComplete.connect(self.onSearchComplete)
+    @property
+    def searching(self):
+        return self.worker is not None
 
-    def closeEvent(self, e):
-        """ 关闭界面 """
-        for worker in (self.aiThread, self.minimaxThread):
-            if worker is not None:
-                worker.quit()
-                worker.wait()
-                worker.deleteLater()
-        e.accept()
+    def waitForSearch(self):
+        if self.worker is not None:
+            self.worker.wait()
+
+    def closeEvent(self, event):
+        self.waitForSearch()
+        super().closeEvent(event)
 
     def createGameOverInfoBar(self, title, content, color):
         w = InfoBar.new(
@@ -653,7 +556,7 @@ class BoardWidget(CardWidget):
         :param action: 动作（0-99整数）
         :return:
         """
-        if action not in self.board.available_actions:
+        if not self.running or action not in self.board.available_actions:
             return False
 
         self.board.do_action(action)
@@ -663,82 +566,43 @@ class BoardWidget(CardWidget):
             self.current_step += 1
             self.onHistoryChanged.emit(self.history)
             self.onStepChanged.emit(self.current_step)
+            self.refreshSignal()
 
-        if self.board.is_game_over_()[0]:
+        over, blue, green = self.board.inner.is_game_over_()
+        if over:
             self.running = False
-
-            self.blue_final_territory = self.board.is_game_over_()[1]
-            self.green_final_territory = self.board.is_game_over_()[2]
-
-            self.all_games.append(self.history)
-
+            self.blue_final_territory = blue
+            self.green_final_territory = green
             self.print_result()
-
-        self.active_player_pos_index = 0 if self.board.state[4, 0, 0] == 1 else 1
-
         return True
-
-    def robotMove(self):
-        if not self.running:
-            return
-
-        move = self.robot.play()
-        self.doAction(move)
-        self.update()
 
     def refreshSignal(self):
         self.onNotFirstMove.emit(self.current_step > 0)
         self.onNotLastMove.emit(self.current_step < len(self.history))
         self.onSaveAvailable.emit(len(self.history) > 0)
-        self.onSkipAvailable.emit(self.robot is not None or self.MCTS_enabled or self.minimax_enabled)
 
-    def nnMove(self):
-        """ 获取 AI 的动作 """
-        if self.isAIThinking:
+    def expertMove(self):
+        if not self.running or self.searching or self.expert_nodes is None:
             return
-
         self.stateTooltip = StateToolTip(
-            title='AI is thinking',
-            content='Please wait a moment',
+            title="Expert is thinking",
+            content=f"{self.expert_nodes // 1_000_000} million node budget",
             parent=self.parent().parent()
         )
         self.stateTooltip.move(self.window().width() - self.stateTooltip.width() - 85, 10)
-        self.stateTooltip.raise_()
         self.stateTooltip.show()
+        self.worker = ExpertThread(self.board.inner, self.expert_nodes, self)
+        self.worker.finished.connect(self.onExpertFinished)
+        self.worker.start()
 
-        self.isAIThinking = True
-        self.aiThread.start()
-
-    def minimaxMove(self):
-        if not self.running or self.isMinimaxSearching:
-            return
-        engine = 'Expert' if self.minimaxThread.nodes is not None else 'Minimax'
-        self.stateTooltip = StateToolTip(
-            title=f'{engine} is searching',
-            content='Please wait a moment',
-            parent=self.parent().parent()
-        )
-        self.stateTooltip.move(self.window().width() - self.stateTooltip.width() - 85, 10)
-        self.stateTooltip.raise_()
-        self.stateTooltip.show()
-
-        self.isMinimaxSearching = True
-        self.minimaxThread.start()
-
-
-    def onSearchComplete(self, action: int):
-        """ AI 思考完成槽函数 """
+    def onExpertFinished(self):
+        worker, self.worker = self.worker, None
+        self.stateTooltip.setTitle("Search complete")
         self.stateTooltip.setState(True)
-        self.isAIThinking = False
         self.stateTooltip = None
-        self.doAction(action)
-        self.update()
-
-    def onMinimaxSearchComplete(self, action: int):
-        self.stateTooltip.setState(True)
-        self.isMinimaxSearching = False
-        self.stateTooltip = None
-        self.doAction(action)
+        if worker.error or not self.doAction(worker.action):
+            InfoBar.error(title="Search failed", content=worker.error or "Invalid reply", parent=self)
+        worker.deleteLater()
         self.update()
 
     def print_result(self):
@@ -746,8 +610,8 @@ class BoardWidget(CardWidget):
         打印游戏结果
         :return:
         """
-        blue_score = len(self.board.is_game_over_()[1])
-        green_score = len(self.board.is_game_over_()[2])
+        blue_score = len(self.blue_final_territory)
+        green_score = len(self.green_final_territory)
 
         title = ""
         content = ""

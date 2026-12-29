@@ -1,12 +1,12 @@
 # coding: utf-8
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget, QFileDialog
+from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (SettingCardGroup, SwitchSettingCard, OptionsSettingCard, RangeSettingCard, ColorSettingCard,
                             ScrollArea, ExpandLayout, Theme, InfoBar, setTheme, FluentIcon, TitleLabel)
 
-from app.common import *
-from app.config import *
+from app.common import signalBus
+from app.config import BoardBackgroundColorEnum, BoardGridColorEnum, cfg
 
 
 class SettingInterface(ScrollArea):
@@ -45,7 +45,7 @@ class SettingInterface(ScrollArea):
             cfg.themeColor,
             FluentIcon.BRUSH,
             "Theme Color",
-            "Change the theme color of you application",
+            "Change the theme color of your application",
             parent=self.AppearanceGroup,
         )
         self.boardBackgroundColorCard = OptionsSettingCard(
@@ -75,7 +75,7 @@ class SettingInterface(ScrollArea):
             cfg.boardGridAlpha,
             FluentIcon.FIT_PAGE,
             "Board Grid Opacity",
-            "Change the opacity of the board gird",
+            "Change the opacity of the board grid",
             parent=self.AppearanceGroup
         )
         self.showCoordinateCard = SwitchSettingCard(
@@ -95,51 +95,11 @@ class SettingInterface(ScrollArea):
         self.AppearanceGroup.addSettingCard(self.boardGridAlphaCard)
         self.AppearanceGroup.addSettingCard(self.showCoordinateCard)
 
-        self.MCTSGroup = SettingCardGroup("MCTS", self.scrollWidget)
-
-        self.cPuctCard = RangeSettingCard(
-            cfg.cPuct,
-            FluentIcon.DEVELOPER_TOOLS,
-            "Exploration Constant",
-            "Higher value means more exploration, lower value means more exploitation",
-            parent=self.MCTSGroup,
-        )
-
-        self.numIterCard = RangeSettingCard(
-            cfg.numIter,
-            FluentIcon.SEARCH,
-            "Number of Iterations",
-            "Higher value means more accurate, but it will take more time",
-            parent=self.MCTSGroup,
-        )
-
-        # self.useGPUCard = SwitchSettingCard(
-        #     FluentIcon.SPEED_HIGH,
-        #     "Use GPU as Accelerator",
-        #     "Using GPU can speed up the thinking of Alpha Gobang (if available)",
-        #     cfg.useGPU,
-        #     parent=self.MCTSGroup,
-        # )
-        #
-        # self.modelFolderCard = PushSettingCard(
-        #     "Choose Model File",
-        #     FluentIcon.DOCUMENT,
-        #     "Model directory",
-        #     cfg.get(cfg.modelPath),
-        #     parent=self.MCTSGroup
-        # )
-
-        self.MCTSGroup.addSettingCard(self.cPuctCard)
-        self.MCTSGroup.addSettingCard(self.numIterCard)
-        # self.MCTSGroup.addSettingCard(self.useGPUCard)
-        # self.MCTSGroup.addSettingCard(self.modelFolderCard)
-
         self.expandLayout.setSpacing(28)
         self.expandLayout.setContentsMargins(20, 10, 20, 20)
 
         self.expandLayout.addWidget(self.settingsLabel)
         self.expandLayout.addWidget(self.AppearanceGroup)
-        self.expandLayout.addWidget(self.MCTSGroup)
 
         self.resize(1200, 800)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -157,15 +117,6 @@ class SettingInterface(ScrollArea):
 
         self.enableAcrylicCard.checkedChanged.connect(signalBus.micaEnableChanged.emit)
 
-        # self.modelFolderCard.clicked.connect(self.__onModelFolderCardClicked)
-        self.cPuctCard.valueChanged.connect(signalBus.modelChanged.emit)
-        self.numIterCard.valueChanged.connect(signalBus.modelChanged.emit)
-        # self.useGPUCard.checkedChanged.connect(signalBus.modelChanged.emit)
-
-        self.cPuctCard.slider.sliderReleased.connect(self.__showSuccessTooltip)
-        self.numIterCard.slider.sliderReleased.connect(self.__showSuccessTooltip)
-        # self.useGPUCard.checkedChanged.connect(self.__showSuccessTooltip)
-
     def __setQss(self):
         """ set style sheet """
         self.setStyleSheet("QScrollArea {border: none; background:transparent}")
@@ -180,26 +131,7 @@ class SettingInterface(ScrollArea):
             parent=self.window()
         )
 
-    def __showSuccessTooltip(self):
-        InfoBar.success(
-            'Settings Applied',
-            'Configuration has taken effect',
-            parent=self.window()
-        )
-
     def __onThemeChanged(self, theme: Theme):
         """ theme changed slot """
         # change the theme of qfluentwidgets
         setTheme(theme)
-
-    def __onModelFolderCardClicked(self):
-        """ download path card clicked slot """
-        path = QFileDialog.getOpenFileName(
-            self, "Choose Model File", "./", "Model (*.pth)")
-        if not path[0] or cfg.get(cfg.modelPath) == path:
-            return
-
-        cfg.set(cfg.modelPath, path[0])
-        self.modelFolderCard.setContent(path[0])
-        signalBus.modelChanged.emit()
-        self.__showSuccessTooltip()

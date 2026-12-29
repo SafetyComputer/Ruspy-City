@@ -1,5 +1,6 @@
 # coding:utf-8
 from enum import Enum
+from pathlib import Path
 
 from qfluentwidgets import (qconfig, QConfig, ConfigItem, OptionsConfigItem, BoolValidator,
                             OptionsValidator, RangeConfigItem, RangeValidator,
@@ -32,20 +33,6 @@ class BoardGridColorEnum(Enum):
 
 
 class Config(QConfig):
-    """ Config of application """
-
-
-
-    cPuct = RangeConfigItem(
-        "MonteCarloTree", "CPuct", 4, RangeValidator(0, 10))
-    numIter = RangeConfigItem(
-        "MonteCarloTree", "NumIter", 1000, RangeValidator(100, 10000))
-    useGPU = ConfigItem(
-        "MonteCarloTree", "UseGPU", True, BoolValidator())
-    modelPath = ConfigItem(
-        "MonteCarloTree", "ModelPath", "")
-
-
     enableAcrylicBackground = ConfigItem(
         "MainWindow", "EnableAcrylicBackground", False, BoolValidator())
 
@@ -66,13 +53,8 @@ class Config(QConfig):
     )
 
 
-
-YEAR = 2024
-AUTHOR = "kewei-cpu"
-VERSION = "1.0.1"
-
-FEEDBACK_URL = "https://github.com/kewei-cpu/Alpha-Besieged-City/issues"
-RELEASE_URL = "https://github.com/kewei-cpu/Alpha-Besieged-City/releases/latest"
-
 cfg = Config()
-qconfig.load('config/config.json', cfg)
+# Read legacy appearance preferences once without overwriting the old file.
+settings = Path("config/expert.json")
+qconfig.load(settings if settings.exists() else Path("config/config.json"), cfg)
+cfg.file = settings

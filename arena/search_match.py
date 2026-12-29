@@ -1,6 +1,6 @@
-"""Run paired 7x7 games with the original rules as referee."""
+"""Compare two Expert node budgets in paired 7x7 games."""
 import argparse
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sys
@@ -36,22 +36,12 @@ def play(task):
             raise ValueError(f"Invalid opening {index}: {actions}")
     elapsed = [0.0, 0.0]
     depths = [[], []]
-    if args.opponent == "mcts":
-        from alphazero import ChessBoard, TerritoryMCTS
-        mcts = TerritoryMCTS(c_puct=4, n_iters=args.iters)
     while not game.game_over():
         player = len(actions) % 2
         start = perf_counter()
-        if player == side or args.opponent == "search":
-            budget = args.nodes if player == side else args.other_nodes
-            action, _, depth, _ = game.search_analysis(budget)
-            depths[player].append(depth)
-        elif args.opponent == "minimax":
-            action = game.minimax_best_move()
-        else:
-            board = ChessBoard(game=game)
-            board.step_count = len(actions)
-            action = mcts.get_action(board)
+        budget = args.nodes if player == side else args.other_nodes
+        action, _, depth, _ = game.search_analysis(budget)
+        depths[player].append(depth)
         elapsed[player] += perf_counter() - start
         if len(actions) >= 84 or not game.do_action(action, True):
             raise RuntimeError(f"Illegal move {action} after {actions}")
@@ -70,8 +60,8 @@ def play(task):
     }
 
 
-def save_replay(record, directory, opponent):
-    name = f"{opponent}-{record['opening']:02}-{record['search_color']}.abc"
+def save_replay(record, directory):
+    name = f"expert-{record['opening']:02}-{record['search_color']}.abc"
     with (directory / name).open("x", encoding="utf-8") as file:
         json.dump(record, file)
 
@@ -79,8 +69,6 @@ def save_replay(record, directory, opponent):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nodes", type=int, default=4_000_000)
-    parser.add_argument("--opponent", choices=["minimax", "mcts", "search"], default="minimax")
-    parser.add_argument("--iters", type=int, default=1000)
     parser.add_argument("--other-nodes", type=int, default=100_000)
     parser.add_argument("--openings", nargs="+", type=int, choices=range(len(OPENINGS)), default=[0])
     parser.add_argument("--jobs", type=int, default=2)
@@ -88,28 +76,25 @@ def main():
     parser.add_argument("--output", type=Path, help="write all results to one JSON file")
     parser.add_argument("--save-games", type=Path, help="new directory for importable .abc games")
     args = parser.parse_args()
-    if args.jobs < 1 or args.iters < 1:
-        parser.error("--jobs and --iters must be positive")
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     if args.nodes < 1024 or args.other_nodes < 1024:
         parser.error("node budgets must be at least 1024")
     if len(set(args.openings)) != len(args.openings):
         parser.error("each opening should only appear once")
+    if args.output and args.output.exists():
+        parser.error("choose a new output path to preserve previous results")
     if args.save_games:
         args.save_games.mkdir(parents=True)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-    # The Rust engines release the GIL. Python MCTS needs separate processes.
-    executor = ThreadPoolExecutor
-    if args.opponent == "mcts":
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        executor = ProcessPoolExecutor
     tasks = [(args, idx, side) for idx in args.openings for side in (0, 1)]
     results = []
-    with executor(max_workers=args.jobs) as pool:
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for record in pool.map(play, tasks):
             results.append(record)
             if args.save_games:
-                save_replay(record, args.save_games, args.opponent)
+                save_replay(record, args.save_games)
             print(json.dumps(record), flush=True)
     print("Search W/D/L", *(sum(r["result"] == key for r in results) for key in "WDL"))
     for color in ("Blue", "Green"):
@@ -117,8 +102,9 @@ def main():
         print(color, "W/D/L", *(sum(r["result"] == key for r in games) for key in "WDL"))
     if args.output:
         settings = {k: v for k, v in vars(args).items() if k not in ("save_games", "output")}
-        args.output.write_text(json.dumps(dict(settings=settings, games=results),
-                                          indent=2), encoding="utf-8")
+        settings["opponent"] = "search"
+        with args.output.open("x", encoding="utf-8") as file:
+            json.dump(dict(settings=settings, games=results), file, indent=2)
 
 
 if __name__ == "__main__":
