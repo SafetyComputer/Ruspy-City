@@ -86,7 +86,7 @@ def smoke_test(window_class, destination):
             saved = json.loads(auto.read_text(encoding="utf-8"))
             require(saved["AI Color"] == ("Green" if index == 0 else "Blue")
                     and saved["Mode"].lower() == label and saved["Nodes"] == widget.expert_nodes
-                    and saved["Prefix Length"] == 0 and saved["Engine Version"] == "expert-v2",
+                    and saved["Prefix Length"] == 0 and saved["Engine Version"] == "expert-v3",
                     "Incorrect autosave metadata")
             report["engine"] = saved["Engine Version"]
             report[label] = {"moves": widget.history, "nodes": widget.expert_nodes}

@@ -112,7 +112,10 @@ class ExpertTests(unittest.TestCase):
                     game = Game(7, 7)
                     moves = record["Moves"]
                     if match["settings"]["opponent"] != "prototype":
-                        prefix = RUNNER["opening"](index, match["settings"].get("seed"))
+                        if "stage" in match["settings"]:
+                            prefix = tuple(record["prefix"])
+                        else:
+                            prefix = RUNNER["opening"](index, match["settings"].get("seed"))
                         self.assertEqual(tuple(moves[:len(prefix)]), prefix)
                     if match["settings"]["opponent"] == "baseline":
                         self.assertEqual(sum(map(len, record["depths"])), len(moves) - len(prefix))
@@ -121,7 +124,9 @@ class ExpertTests(unittest.TestCase):
                             searches = len(record["depths"][side])
                             self.assertEqual(searches, len(moves[len(prefix) + side::2]))
                             self.assertGreaterEqual(visits, searches)
-                            self.assertLessEqual(visits, searches * match["settings"]["nodes"])
+                            key = "nodes" if side == int(color == "Green") else "other_nodes"
+                            budget = match["settings"].get(key, match["settings"]["nodes"])
+                            self.assertLessEqual(visits, searches * budget)
                     self.assertNotIn((index, color), pairs)
                     pairs.add((index, color))
                     for action in moves:

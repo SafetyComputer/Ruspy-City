@@ -107,7 +107,12 @@ impl Layout {
             down: (self.right ^ pos.right) << 1,
             ..Position::default()
         };
-        let mut pending = walls.right | walls.down;
+        // A new wall can close an interior cycle only if its component
+        // already contains a path with at least three edges. Skip groups
+        // that have no vertex of degree two or more (isolated walls).
+        let (l, r) = (walls.right << 1, walls.right);
+        let (u, d) = (walls.down << 8, walls.down);
+        let mut pending = (l & r) | (u & d) | ((l | r) & (u | d));
         let mut start = self.border;
         let (mut r, mut d) = (0, 0);
         loop {
@@ -169,13 +174,29 @@ impl Position {
     // Called after placing a bridge wall. The detached component may be
     // unoccupied. Only the two components containing tokens count.
     fn terminal(self, ply: usize) -> Option<i32> {
-        let mine = self.flood(1 << self.us);
-        if mine & (1 << self.them) != 0 {
-            return None;
+        let target = 1u64 << self.them;
+        let mut mine = 1u64 << self.us;
+        loop {
+            let next = self.expand(mine);
+            if next & target != 0 {
+                return None;
+            }
+            if mine == next {
+                break;
+            }
+            mine = next;
         }
         let other = self.flood(1 << self.them);
         let diff = mine.count_ones() as i32 - other.count_ones() as i32;
         Some(diff.signum() * (WIN - ply as i32))
+    }
+
+    // Count open edges inside a connected set, counting each edge once.
+    // Subtracting the edges in a spanning tree leaves its cycle rank.
+    fn cycles(self, region: u64) -> i32 {
+        let horizontal = (region & self.right & (region >> 1)).count_ones();
+        let vertical = (region & self.down & (region >> 8)).count_ones();
+        (horizontal + vertical) as i32 - region.count_ones() as i32 + 1
     }
 
     fn evaluate(self) -> i32 {
@@ -185,48 +206,51 @@ impl Position {
         let (a, b) = (1u64 << self.us, 1u64 << self.them);
         let (mut x, mut y) = (a, b);
         let (mut px, mut py) = (0, 0);
-        let (mut qx, mut qy) = (0, 0);
         let (mut won, mut lost) = (0, 0);
         let (mut two, mut two_opp) = (0, 0);
         let (mut three, mut three_opp) = (0, 0);
-        let mut score = 0;
         let mut claimed = a | b;
-        let mut dist = 0;
-        loop {
+        let mut score = 0;
+        let mut step = || {
             let nx = self.expand(x) & !b;
             let ny = self.expand(y) & !a;
-            dist += 1;
-            // Score each square once, on the first turn either can reach it.
-            if dist % 3 == 0 {
-                let turn = !claimed;
-                score +=
-                    20 * balance(nx & turn, ny & turn) + 12 * (nx & ny & turn).count_ones() as i32;
-                claimed = nx | ny;
+            // Union masks over all distances. A lead of k steps means
+            // we reach the cell at t but they still miss it at t+k-1.
+            won |= nx & !ny;
+            lost |= ny & !nx;
+            two |= x & !ny;
+            two_opp |= y & !nx;
+            three |= px & !ny;
+            three_opp |= py & !nx;
+            // The final two steps after the union stops growing suffice
+            // to distinguish leads of at least three. Checking this at
+            // turn boundaries only repeats bits already in the masks.
+            let done = (x | y) == (px | py);
+            (px, py) = (x, y);
+            (x, y) = (nx, ny);
+            (nx, ny, done)
+        };
+        let mut first = true;
+        loop {
+            let (x1, y1, _) = step();
+            let (x2, y2, _) = step();
+            let (x3, y3, done) = step();
+            if first {
+                score += 4 * (balance(x1, y1) + balance(x2, y2)) + 6 * balance(x3, y3);
+                first = false;
             }
-            let fresh = !(x | y);
-            won |= nx & !ny & fresh;
-            lost |= ny & !nx & fresh;
-            two |= x & !px & !ny;
-            two_opp |= y & !py & !nx;
-            three |= px & !qx & !ny;
-            three_opp |= py & !qy & !nx;
-            score += match dist {
-                1 => 4,
-                2 => 4,
-                3 => 6,
-                _ => 0,
-            } * balance(nx, ny);
-            // Once the union stops growing, no square can be claimed
-            // later. This iteration completes the last three-step lead.
-            if dist >= 3 && (x | y) == (px | py) {
+            let turn = !claimed;
+            score += 20 * balance(x3 & turn, y3 & turn) + 12 * (x3 & y3 & turn).count_ones() as i32;
+            if done {
                 break;
             }
-            (qx, qy) = (px, py);
-            (px, py) = (x, y);
-            x = nx;
-            y = ny;
+            claimed = x3 | y3;
         }
+        // Every shortest path to a strictly closer cell stays in our
+        // region. Independent cycles reward alternate routes through it.
+        let resilience = self.cycles(won | a) - self.cycles(lost | b);
         score
+            + 90 * resilience
             + 11 * balance(won, lost)
             + 10 * balance(two, two_opp)
             + 14 * balance(three, three_opp)
@@ -365,6 +389,9 @@ impl Search {
             0
         };
         let bridges = self.layout.bridges(pos);
+        if depth == 0 && bridges == (0, 0) {
+            return Some((eval, Action::NONE));
+        }
         let mut actions = pos.actions((pos.right, pos.down));
         let (mut best, mut choice) = (-INF, Action::NONE);
         // Extend the horizon by all immediate cuts. No speculative wall

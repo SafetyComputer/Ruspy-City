@@ -206,6 +206,24 @@ fn reference_eval(pos: Position) -> i32 {
     let a = distances(pos, pos.us, pos.them);
     let b = distances(pos, pos.them, pos.us);
     let mut total = 0;
+    // Count all four incident directions independently of the packed masks.
+    for (ours, theirs, sign) in [(a, b, 1), (b, a, -1)] {
+        let mut cells = 0;
+        let mut degrees = 0;
+        for sq in 0..64 {
+            if ours[sq] >= theirs[sq] {
+                continue;
+            }
+            cells += 1;
+            let neighbours = pos.expand(1u64 << sq) & !(1u64 << sq);
+            for to in 0..64 {
+                if neighbours & (1u64 << to) != 0 && ours[to] < theirs[to] {
+                    degrees += 1;
+                }
+            }
+        }
+        total += sign * 90 * (degrees / 2 - cells + 1);
+    }
     for (us, them) in a.into_iter().zip(b) {
         if us == 100 && them == 100 {
             continue;
@@ -260,4 +278,17 @@ fn turn_races_and_leaf_bounds() {
         }
     }
     println!("{count} turn races and horizon bounds checked");
+}
+
+#[test]
+fn territory_resilience_distinguishes_equal_area() {
+    let (_, open) = Layout::from_game(&Game::new(7, 7));
+    assert_eq!(open.cycles(0b1111), 0);
+    assert_eq!(open.cycles(0x0303), 1);
+    assert_eq!(open.cycles(0x070707), 4);
+    let cut = Position {
+        right: open.right & !1,
+        ..open
+    };
+    assert_eq!(cut.cycles(0x0303), 0);
 }

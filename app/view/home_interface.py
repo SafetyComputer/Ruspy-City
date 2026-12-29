@@ -30,8 +30,9 @@ class HomeInterface(SingleDirectionScrollArea):
         row.addWidget(icon)
         intro = QVBoxLayout()
         title = "Ruspy City"
-        if getattr(ruspy_city, "ENGINE_VERSION", None) == "expert-v2":
-            title += "  ·  Expert v2"
+        version = getattr(ruspy_city, "ENGINE_VERSION", "")
+        if version.startswith("expert-v"):
+            title += "  ·  Expert " + version.removeprefix("expert-")
         intro.addWidget(TitleLabel(title, header))
         intro.addWidget(BodyLabel("Move, build walls and claim the larger territory.", header))
         row.addLayout(intro, 1)
