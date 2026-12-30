@@ -46,6 +46,8 @@ def smoke_test(window_class, destination):
         capture(window.homeInterface, "home")
         capture(window.settingInterface, "settings")
         play = window.playInterface
+        require(play.autosave_folder is None, "Hidden window did not isolate player data")
+        play.autosave_folder = output / "autosave"
         window.switchTo(play)
         settle(0.5)
         actions = play.expertMenu.menuActions()
@@ -78,6 +80,15 @@ def smoke_test(window_class, destination):
             require(len(widget.history) == (2 if index == 0 else 1), "Missing Expert reply")
             path = save_moves(widget.history, output)
             require(load_moves(path) == widget.history, "Save mismatch")
+            auto = widget.expert_record.path
+            require(auto is not None and auto.parent == play.autosave_folder, "Missing autosave")
+            require(load_moves(auto) == widget.history, "Autosave mismatch")
+            saved = json.loads(auto.read_text(encoding="utf-8"))
+            require(saved["AI Color"] == ("Green" if index == 0 else "Blue")
+                    and saved["Mode"].lower() == label and saved["Nodes"] == widget.expert_nodes
+                    and saved["Prefix Length"] == 0 and saved["Engine Version"] == "expert-v3",
+                    "Incorrect autosave metadata")
+            report["engine"] = saved["Engine Version"]
             report[label] = {"moves": widget.history, "nodes": widget.expert_nodes}
             state = widget.board.state
             settle(1.3)

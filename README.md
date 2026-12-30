@@ -1,12 +1,12 @@
 # Ruspy City
 
-A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine. [中文使用说明、棋谱和测试结果](EXPERT.md)
+A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine, Expert v3. [中文使用说明、棋谱和测试结果](EXPERT.md)
 
 ## Play on Windows
 
 Extract the full portable ZIP and launch `Ruspy-City/Ruspy-City.exe`. Keep the adjacent `_internal` folder. The portable app includes Python, Qt and the native engine. It needs no model files or GPU.
 
-Choose **Play → + → Friend** for two people or **Play → + → Expert** for either color. Blue moves first. Click near an edge of an available square to move and build a wall. Saved games use `.abc` in the working directory's `games/` folder. **Import** also opens older recordings. Appearance changes go to `config/expert.json` and leave the previous `config/config.json` intact.
+Choose **Play → + → Friend** for two people or **Play → + → Expert** for either color. Blue moves first. Click near an edge of an available square to move and build a wall. Every Expert and Deep move is saved to `games/autosave/` in the working directory. Rewinding and playing a new move keeps the previous line intact. **Save** writes a separate `.abc` file in `games/`. **Import** also opens older recordings. Appearance changes go to `config/expert.json` and leave the previous `config/config.json` intact.
 
 ## Build from source
 
@@ -24,6 +24,21 @@ uv pip install --python $python --no-deps $wheel
 ```
 
 The only direct application dependencies are PySide6 and PySide6-Fluent-Widgets. Maturin and PyInstaller are build tools. If the Qt dependencies and Cargo cache are already available, `python run_expert.py` can build and load a local extension offline without installing a wheel.
+
+## Review a game
+
+With the Rust toolchain and dependencies available, run `python run_expert.py review path/to/game.abc --nodes 250000`. Add `--output report.json` to keep the analysis. Each row shows the actual and suggested moves, followed by the engine score for the player to move and the completed search depth. A flagged reply is a position to investigate with a larger budget. Selective search can miss a defence.
+
+## Run a self-play experiment
+
+Run from a Git checkout with a populated Cargo cache. Use a fresh output directory and a trusted local commit for the opponent. The launcher builds both revisions offline without switching branches or installing packages.
+
+```powershell
+python run_expert.py league --against 9993efe --seed 88123 --pairs 12 --nodes 20000 --verify-pairs 80 --verify-nodes 150000 --jobs 4 --out target/league-01
+python arena/report.py target/league-01/verify/match.json
+```
+
+Each opening is played with colors swapped. Only the candidate selected during screening faces the separate verification set. The engine also accepts one JSON request per line via `python run_expert.py bot --nodes 150000`. See [the league and bot protocol](arena/README.md) and [results and limitations](EXPERT.md).
 
 ## Test and package
 

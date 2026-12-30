@@ -364,6 +364,7 @@ impl PyGame {
 
 #[pymodule]
 fn ruspy_city(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("ENGINE_VERSION", "expert-v3")?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyMove>()?;
     Ok(())

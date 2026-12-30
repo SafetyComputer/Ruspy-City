@@ -1,4 +1,4 @@
-"""Build the local Rust engine and run the desktop app, matches or tests.
+"""Build the local Rust engine and run the desktop app, matches, reviews or tests.
 
 Uses the active Python environment as-is. No package installation or sync.
 """
@@ -8,19 +8,39 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import zipfile
 from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parent
 
 
+def historical_engine(revision, directory, env, cargo, flags, library, extension):
+    """Build a trusted local revision without switching branches or installing it."""
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
+        text=True, cwd=ROOT,
+    ).strip()
+    dest = Path(directory) / "opponent"
+    archive = Path(directory) / "engine.zip"
+    subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), commit,
+                    "--", "Cargo.toml", "Cargo.lock", "src"], cwd=ROOT, check=True)
+    with zipfile.ZipFile(archive) as file:
+        file.extractall(dest)
+    build = ROOT / "target" / "league" / commit
+    subprocess.run([cargo, "build", *flags, "--target-dir", str(build)],
+                   cwd=dest, env=env, check=True)
+    shutil.copyfile(build / "release" / library, dest / extension)
+    return dest / extension, commit
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", nargs="?", choices=["play", "match", "test"], default="play")
-    parser.add_argument("args", nargs=argparse.REMAINDER, help="options for the match runner")
+    parser.add_argument("mode", nargs="?", choices=["play", "match", "review", "test", "league", "bot"], default="play")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="match, league, bot or game review options")
     args = parser.parse_args()
-    if args.mode != "match" and args.args:
-        parser.error("extra arguments are only supported for match")
+    if args.mode not in ("match", "review", "league", "bot") and args.args:
+        parser.error("extra arguments are only supported for match, review, league and bot")
 
     env = os.environ.copy()
     if not shutil.which("cargo") and sys.platform == "win32":
@@ -55,6 +75,24 @@ def main():
         command = [sys.executable, "-B"]
         if args.mode == "match":
             command.extend([str(ROOT / "arena" / "search_match.py"), *args.args])
+        elif args.mode == "league":
+            outer = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+            outer.add_argument("--against", help="trusted local Git revision")
+            known, rest = outer.parse_known_args(args.args)
+            if "--help" in rest or "-h" in rest:
+                print("Use --against REV instead of --baseline PATH to build a trusted Git revision.", flush=True)
+            if known.against and any(arg.split("=", 1)[0] in ("--baseline", "--baseline-commit")
+                                     for arg in rest):
+                parser.error("choose one of --against or --baseline")
+            if known.against and "--help" not in rest and "-h" not in rest:
+                path, commit = historical_engine(known.against, directory, env, cargo,
+                                                 flags, library, extension)
+                rest.extend(["--baseline", str(path), "--baseline-commit", commit])
+            command.extend([str(ROOT / "arena" / "selfplay.py"), *rest])
+        elif args.mode == "bot":
+            command.extend([str(ROOT / "arena" / "bot.py"), *args.args])
+        elif args.mode == "review":
+            command.extend([str(ROOT / "arena" / "review_game.py"), *args.args])
         elif args.mode == "test":
             env["QT_QPA_PLATFORM"] = "offscreen"
             command.extend(["-m", "unittest", "discover", "-s", str(ROOT / "test"),

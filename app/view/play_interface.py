@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
@@ -17,6 +19,9 @@ class PlayInterface(QWidget):
 
         self.tab_bar = TabBar(self)
         self.board_interface = QStackedWidget(self, objectName='boardInterface')
+        # Hidden test windows must opt into an isolated output directory.
+        self.autosave_folder = (None if self.window().testAttribute(Qt.WA_DontShowOnScreen)
+                                else Path("games/autosave"))
 
         self._board_connections = []
         self.initWidgets()
@@ -56,6 +61,7 @@ class PlayInterface(QWidget):
 
         self.save_button = PushButton(self)
         self.save_button.setText("Save")
+        self.save_button.setToolTip("Save a copy. Expert games also autosave in games/autosave.")
         self.save_button.setIcon(FluentIcon.SAVE)
         self.button_layout.addWidget(self.save_button)
 
@@ -179,6 +185,8 @@ class PlayInterface(QWidget):
         self.addTab(MyFluentIcon.CHIP)
         widget = self.board_interface.currentWidget()
         widget.expert_nodes = 16_000_000 if deep else 4_000_000
+        widget.expert_mode = "Deep" if deep else "Expert"
+        widget.autosave_folder = self.autosave_folder
         if ai_first:
             widget.expertMove()
 

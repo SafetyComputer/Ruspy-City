@@ -7,7 +7,11 @@ import unittest
 from ruspy_city import Game
 
 ARENA = Path(__file__).resolve().parents[1] / "arena"
-OPENINGS = runpy.run_path(str(ARENA / "search_match.py"))["OPENINGS"]
+RUNNER = runpy.run_path(str(ARENA / "search_match.py"))
+OPENINGS = RUNNER["OPENINGS"]
+
+ONLY_DEFENCE = [88, 16, 62, 18, 44, 63, 49, 42, 74, 26, 45, 45, 73, 83, 59, 1,
+                65, 31, 83, 92, 55, 68, 30, 30, 6, 40, 76, 75, 66, 4, 43]
 
 
 def after(game, action):
@@ -27,8 +31,7 @@ def wins_now(game, side):
 class ExpertTests(unittest.TestCase):
     def test_only_defence_also_forces_a_win(self):
         game = Game(7, 7)
-        moves = [88, 16, 62, 18, 44, 63, 49, 42, 74, 26, 45, 45, 73, 83, 59, 1,
-                 65, 31, 83, 92, 55, 68, 30, 30, 6, 40, 76, 75, 66, 4, 43]
+        moves = ONLY_DEFENCE
         for action in moves:
             self.assertFalse(game.game_over())
             self.assertTrue(game.do_action(action, True))
@@ -44,6 +47,49 @@ class ExpertTests(unittest.TestCase):
         self.assertEqual(game.search_best_move(1024), 66)
         self.assertEqual(game.search_analysis()[0:2], (66, 29997))
 
+    def test_review_marks_a_winning_reply(self):
+        review = runpy.run_path(str(ARENA / "review_game.py"))["review"]
+        prefix = ONLY_DEFENCE
+        game = Game(7, 7)
+        for move in prefix:
+            game = after(game, move)
+        mistake = next(a for a in game.get_available_actions()
+                       if a != 66 and not after(game, a).game_over())
+        position = after(game, mistake)
+        moves = prefix + [mistake, position.search_best_move(1024)]
+        rows = review(moves, 10_000)
+        self.assertEqual(rows[-2]["winning_reply"], rows[-1]["played"])
+        self.assertNotEqual(rows[-2]["suggested"], rows[-2]["played"])
+        self.assertEqual(rows[-1]["score"], 29999)
+
+    def test_seven_ply_finish(self):
+        # Historical prototype match 103, before the last seven plies.
+        # The engine proposes attacks, but the certificate is checked with
+        # the game rules against EVERY defence. No score is trusted.
+        match = json.loads((ARENA / "results/prototype.json").read_text(encoding="utf-8"))
+        game = Game(7, 7)
+        prefix = match["games"][103]["Moves"][:-7]
+        for move in prefix:
+            game = after(game, move)
+        attacker = len(prefix) % 2
+        self.assertEqual(game.search_analysis(30_000)[:2], (48, 29993))
+
+        def verify(position, remaining):
+            if position.game_over():
+                self.assertEqual(position.is_game_over()[1], attacker)
+                return
+            self.assertGreater(remaining, 0)
+            if remaining % 2:
+                attack = position.search_best_move(30_000 if remaining > 1 else 1024)
+                verify(after(position, attack), remaining - 1)
+            else:
+                moves = position.get_available_actions()
+                self.assertTrue(moves)
+                for defence in moves:
+                    verify(after(position, defence), remaining - 1)
+
+        verify(game, 7)
+
     def test_openings_and_repeatability(self):
         for opening in OPENINGS:
             game = Game(7, 7)
@@ -56,7 +102,7 @@ class ExpertTests(unittest.TestCase):
             self.assertEqual(planes, game.get_state_planes())
 
     def test_replay_match_records(self):
-        for path in (ARENA / "results").glob("*.json"):
+        for path in (ARENA / "results").rglob("*.json"):
             match = json.loads(path.read_text(encoding="utf-8"))
             records = match["games"]
             pairs = set()
@@ -66,8 +112,21 @@ class ExpertTests(unittest.TestCase):
                     game = Game(7, 7)
                     moves = record["Moves"]
                     if match["settings"]["opponent"] != "prototype":
-                        prefix = OPENINGS[index]
+                        if "stage" in match["settings"]:
+                            prefix = tuple(record["prefix"])
+                        else:
+                            prefix = RUNNER["opening"](index, match["settings"].get("seed"))
                         self.assertEqual(tuple(moves[:len(prefix)]), prefix)
+                    if match["settings"]["opponent"] == "baseline":
+                        self.assertEqual(sum(map(len, record["depths"])), len(moves) - len(prefix))
+                        for side, visits in enumerate(record["nodes"]):
+                            # An opening can allow a win before the other side moves.
+                            searches = len(record["depths"][side])
+                            self.assertEqual(searches, len(moves[len(prefix) + side::2]))
+                            self.assertGreaterEqual(visits, searches)
+                            key = "nodes" if side == int(color == "Green") else "other_nodes"
+                            budget = match["settings"].get(key, match["settings"]["nodes"])
+                            self.assertLessEqual(visits, searches * budget)
                     self.assertNotIn((index, color), pairs)
                     pairs.add((index, color))
                     for action in moves:
@@ -79,6 +138,8 @@ class ExpertTests(unittest.TestCase):
                     self.assertEqual(record["score"], list(score))
                     result = "D" if winner == "Draw" else "W" if winner == color else "L"
                     self.assertEqual(record["result"], result)
+            if match["settings"]["opponent"] == "baseline":
+                self.assertEqual({i for i, _ in pairs}, set(match["settings"]["openings"]))
             self.assertEqual({i for i, c in pairs if c == "Blue"},
                              {i for i, c in pairs if c == "Green"})
 

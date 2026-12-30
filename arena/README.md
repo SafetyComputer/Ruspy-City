@@ -1,0 +1,49 @@
+# 自对弈与比赛接口
+
+在仓库根目录运行。需要 Python、Rust 和已缓存的 Cargo 依赖，桌面构建方式见[项目说明](../README.md)。下面假设本地 Git 历史里有 Expert v2 的提交 `9993efe`。运行时只用当前 Python 环境。历史代码会在临时目录中构建，原生库会在当前进程加载，请仅使用可信的提交或文件。
+
+## 用一轮实验判断改动是否值得保留
+
+1. 固定对手，每轮只改一个因素。可先用小预算试多个候选，在测试结果中记录落选方案。
+2. 先确定验收预算、开局数量和新种子，再运行比赛。示例复现 v3 的 15 万节点验收。后续调参请更换种子，已看过的开局适合用于回归检查。
+3. 查看换先总分、执色表现、置信区间和实际耗时。审查败局，再用新种子复验。脚本不会自动修改引擎或替换基线。
+
+```powershell
+python run_expert.py league --against 9993efe --seed 88123 --pairs 12 --nodes 20000 --verify-pairs 80 --verify-nodes 150000 --jobs 4 --out target/league-01
+python arena/report.py target/league-01/verify/match.json
+```
+
+- 用 `--baseline path/to/ruspy_city.pyd` 或 `.so` 可直接指定对手。当前代码是候选 0。重复添加 `--challenger PATH` 可让多个版本共用相同的初筛对手和开局。各版本需要兼容 Ruspy-City 的 Python 原生接口。初筛总分相同按参数顺序选最早的版本。
+- 双方每手预算默认相同。`--calibrate` 另取 10 个局面，以交替顺序各测两次，取每节点耗时比的中位数，换算候选的固定节点上限。校准单次最多 8 万节点。比赛中不按时间截断。用 `--verify-candidate-nodes N` 复用已测出的上限。自定义预算时，结论只适用于该预算组合。
+- `--jobs` 控制并发局数。降低并发可减少机器负载。使用新输出目录，已有结果受保护。只跑固定空盘或短前缀时，用 `python run_expert.py match --baseline PATH --nodes 4000000 --openings 0`。
+
+## 数据与判据
+
+- `openings.json` 在比赛前写入初筛和验收前缀。两组使用分离的随机种子，随机前缀的长度按 4、4、6、6、8、8 手循环。第 2、4、6 等偶数个开局再用固定对手每手 4,096 节点续下 4 手。排除终局、浅搜已判胜负的局面、重复局面和沿出发对角线反射后的重复局面。不能排除深搜才发现的必胜局。
+- `screen-N/` 与 `verify/` 分别保存该阶段的规则、逐对棋谱、整场 `match.json` 和 `summary.json`。双方引擎独立维护棋盘，共同校验动作与结果。`Moves` 含预置前缀，`depths`、`nodes`、`seconds` 均按蓝、绿排列，排除前缀。`selection.json` 记录候选摘要、初筛分数、入选序号及预算。复现时核对前缀、走法、深度、节点与比分。墙钟耗时和不同编译产物的文件摘要可能变化。
+- `result.json` 给出胜和负、分色表现、每手均耗和得分率。每胜 1 分，每和 0.5 分。相同前缀两盘合计超过 1 分算该对胜，等于 1 分算平。按整对开局固定种子重采样 20,000 次，给出得分率的 95% 百分位区间。双侧精确符号检验排除平对，只比较胜对与负对的数量。
+- `evidence_of_gain` 只针对选定版本在指定对手与预算下的一次验收。至少 30 对、区间下限超过 50%、胜对多于负对且符号检验 p 小于 0.05 时为真。所有对得分相同时区间为 `null`，改用 Hoeffding 下界。该判断依赖不同开局近似独立的假设。反复用同一验收集筛选会夸大优势。跨预算、跨对手的分数各自报告。
+
+## 对接第三方裁判
+
+```powershell
+'{"Moves":[]}', '{"Moves":[83,7]}' | python run_expert.py bot --nodes 150000
+```
+
+启动一次后，可在标准输入每行发送一个 JSON 对象。每次传入 7×7 棋局的完整整数动作序列，编码与 `.abc` 棋谱相同。蓝方先行，动作编码为位移编号乘 4 加墙方向编号，方向按上、左、下、右依次为 0 至 3，位移表见 [action_to_pos](../src/lib.rs)。引擎独立重建每个局面，立即在标准输出返回一行 JSON。默认每手 400 万节点，命令行统一设置，单条请求无法改变。
+
+| 返回字段 | 含义 |
+| --- | --- |
+| `action` | 推荐的合法动作编号 |
+| `score` | 当前行棋方视角的搜索分 |
+| `depth` | 已完成的迭代深度 |
+| `nodes` | 实际访问节点数 |
+| `error` | 请求非法或已终局时仅返回此字段，仍可处理下一行 |
+
+已打包的 Windows 命令行棋手可直接用 `Ruspy-City-Bot-v3.exe --nodes 150000`，输入输出协议相同。若需从源码生成，使用[桌面版构建环境](../README.md)里安装了当前引擎的 Python，从仓库根目录运行以下命令，输出目录请选新路径。
+
+```powershell
+& $python -m PyInstaller --console --onefile --noupx --name Ruspy-City-Bot-v3 --icon "$PWD/resources/logo/icon.ico" --workpath target/bot/build --specpath target/bot --distpath dist/bot --exclude-module torch --exclude-module PySide6 arena/bot.py
+```
+
+外部裁判负责执色、总计时、动作合法性及终局裁决。此接口可供本地比赛使用，具体赛事若另有协议，仍需按其规则对接。

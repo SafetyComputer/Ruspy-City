@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 from qfluentwidgets import InfoBar, FluentIcon, InfoBarPosition, StateToolTip, CardWidget, isDarkTheme
 
 from app.common import ChessBoard, ExpertThread
-from app.common.records import load_moves, save_moves
+from app.common.records import ExpertRecord, load_moves, save_moves
 from app.config import BoardGridColorEnum, cfg
 
 
@@ -41,6 +41,9 @@ class BoardWidget(CardWidget):
         self.mouse_pos = (0, 0)
 
         self.expert_nodes = None
+        self.expert_mode = None
+        self.expert_record = None
+        self.autosave_folder = None
         self.worker = None
         self.stateTooltip = None
         QApplication.instance().aboutToQuit.connect(self.waitForSearch)
@@ -463,6 +466,7 @@ class BoardWidget(CardWidget):
 
         self.current_step = 0
         self.history = []
+        self.expert_record = None
         self.onHistoryChanged.emit(self.history)
         self.refreshBoard()
 
@@ -494,7 +498,7 @@ class BoardWidget(CardWidget):
             return
 
         try:
-            path = save_moves(self.history)
+            path = save_moves(self.history, expert=self.expert_record)
         except (OSError, ValueError) as error:
             InfoBar.error(title="Save Failed", content=str(error), parent=self)
             return
@@ -513,6 +517,7 @@ class BoardWidget(CardWidget):
             InfoBar.error(title="Load Failed", content=str(error), parent=self)
             return
         self.history = moves
+        self.expert_record = None
         self.current_step = 0
         self.onHistoryChanged.emit(moves)
         self.refreshBoard()
@@ -543,7 +548,26 @@ class BoardWidget(CardWidget):
         )
         w.setCustomBackgroundColor(color, color)
 
-    def doAction(self, action, change_history=True):
+    def checkpointExpert(self, by_expert):
+        # A human can rewind to either side and play a variation. Determine
+        # the AI's actual color from who made this move and whose turn is next.
+        color = "Blue" if self.board.blue_turn != by_expert else "Green"
+        if self.expert_record is None or self.expert_record.color != color:
+            self.expert_record = ExpertRecord(self.expert_mode, self.expert_nodes, color,
+                                              self.current_step - 1)
+
+        if self.autosave_folder is None:
+            return
+        try:
+            self.expert_record.checkpoint(self.history, self.autosave_folder)
+            self.expert_record.failed = False
+        except (OSError, ValueError) as error:
+            if not self.expert_record.failed:
+                InfoBar.warning(title="Autosave failed", content=f"Use Save for a copy. {error}",
+                                parent=self)
+            self.expert_record.failed = True
+
+    def doAction(self, action, change_history=True, *, by_expert=False):
         """
         执行动作
         :param action: 动作（0-99整数）
@@ -554,9 +578,13 @@ class BoardWidget(CardWidget):
 
         self.board.do_action(action)
         if change_history:
+            if self.current_step < len(self.history):
+                self.expert_record = None  # Preserve the previous line in its own file.
             self.history = self.history[:self.current_step]
             self.history.append(action)
             self.current_step += 1
+            if self.expert_nodes is not None:
+                self.checkpointExpert(by_expert)
             self.onHistoryChanged.emit(self.history)
             self.onStepChanged.emit(self.current_step)
             self.refreshSignal()
@@ -566,7 +594,7 @@ class BoardWidget(CardWidget):
             self.running = False
             self.blue_final_territory = blue
             self.green_final_territory = green
-            self.print_result()
+            self.print_result(change_history)
         return True
 
     def refreshSignal(self):
@@ -593,12 +621,12 @@ class BoardWidget(CardWidget):
         self.stateTooltip.setTitle("Search complete")
         self.stateTooltip.setState(True)
         self.stateTooltip = None
-        if worker.error or not self.doAction(worker.action):
+        if worker.error or not self.doAction(worker.action, by_expert=True):
             InfoBar.error(title="Search failed", content=worker.error or "Invalid reply", parent=self)
         worker.deleteLater()
         self.update()
 
-    def print_result(self):
+    def print_result(self, live):
         """
         打印游戏结果
         :return:
@@ -620,5 +648,8 @@ class BoardWidget(CardWidget):
             color = "white"
 
         content += f"BLUE:{blue_score}, GREEN:{green_score}"
+        if (live and self.expert_record and self.expert_record.path
+                and not self.expert_record.failed):
+            content += f"\nAutosaved in {self.expert_record.path.parent}"
 
         self.createGameOverInfoBar(title, content, color)
