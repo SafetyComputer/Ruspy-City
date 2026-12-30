@@ -74,6 +74,10 @@ class ExpertTests(unittest.TestCase):
         attacker = len(prefix) % 2
         self.assertEqual(game.search_analysis(30_000)[:2], (48, 29993))
 
+        self.assertFalse(game.can_force_win(6, 100_000)[0])
+        self.assertTrue(game.can_force_win(7, 100_000)[0])
+        self.assertIsNone(game.can_force_win(9, 1024))
+
         def verify(position, remaining):
             if position.game_over():
                 self.assertEqual(position.is_game_over()[1], attacker)
@@ -89,6 +93,39 @@ class ExpertTests(unittest.TestCase):
                     verify(after(position, defence), remaining - 1)
 
         verify(game, 7)
+
+    def test_win_draw_loss_at_the_same_decision(self):
+        # One move before the 43rd ply of a frozen game. None of the
+        # three choices below ends the game immediately.
+        path = ARENA / "results/v5/v4-holdout-150k.json"
+        moves = json.loads(path.read_text(encoding="utf-8"))["games"][69]["Moves"][:42]
+        game = Game(7, 7)
+        for move in moves:
+            game = after(game, move)
+        planes = game.get_state_planes()
+        self.assertFalse(game.can_force_win(8, 200_000)[0])
+        self.assertTrue(game.can_force_win(9, 200_000)[0])
+        for move, expected in [(52, -1), (28, 0), (80, 1)]:
+            child = after(game, move)
+            self.assertEqual(-child.solve_endgame(500_000)[1], expected)
+        self.assertEqual(game.search_analysis(200_000)[:2], (80, 29_991))
+        self.assertEqual(game.get_state_planes(), planes)
+
+    def test_bounded_search_contract(self):
+        game = Game(7, 7)
+        for plies, budget in [(0, 1024), (85, 1024), (5, 1023)]:
+            with self.assertRaises(ValueError):
+                game.can_force_win(plies, budget)
+        for move in ONLY_DEFENCE:
+            game = after(game, move)
+        reply = after(game, 66)
+        self.assertFalse(reply.can_force_win(1, opponent=True)[0])
+        self.assertTrue(reply.can_force_win(2, opponent=True)[0])
+        self.assertFalse(reply.can_force_win(2)[0])
+        end = next(child for move in reply.get_available_actions()
+                   if (child := after(reply, move)).game_over())
+        with self.assertRaises(ValueError):
+            end.can_force_win(1)
 
     def test_openings_and_repeatability(self):
         for opening in OPENINGS:

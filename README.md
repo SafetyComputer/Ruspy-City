@@ -1,6 +1,6 @@
 # Ruspy City
 
-A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine, Expert v5. This experimental build revises root search and move ordering. It runs faster than v4 on the test machine at equal node caps. The matches have yet to establish a strength gain. [中文使用说明、棋谱和测试结果](EXPERT.md)
+A local two-player territory game on a 7×7 board. Play a friend or challenge **Expert** and **Deep**, two search budgets for the same deterministic Rust engine, Expert v6. Iterative deepening uses the work spent on each root move to order the next search. See the [v6 self-play results and limits](arena/V6.md). [中文使用说明、棋谱和测试结果](EXPERT.md)
 
 ## Play on Windows
 
@@ -45,6 +45,8 @@ Each opening is played with colors swapped. Only the candidate selected during s
 ## Endgame analysis
 
 `python run_expert.py endgames --table` measures the width of real positions in the archived v3 matches. Use `python run_expert.py zugzwang --max-edges 36 --nodes 1000000 --distances --out target/proofs.json` to solve both turns on the same boards. The Python method `Game.solve_endgame(nodes, switch_turn=False, distance=False)` returns an optimal action, the outcome for the selected mover (+1, 0, −1), the node count and optional decisive plies. It returns `None` on exhaustion. See [the analysis and results](arena/V4.md).
+
+For a bounded proof, call `game.can_force_win(9, 1_000_000, opponent=False)`. A completed search returns `(answer, nodes)`. A negative answer only rules out a win in the next nine plies. Exhaustion returns `None`. Setting `opponent=True` keeps the same player on move and checks whether the opposing side can force a win. Run `python run_expert.py audit-search arena/cases/v6-horizon.json --against 84e012e --budgets 200000 1200000 --win-in 9 --jobs 4` to check forced lines and count move changes on historical positions.
 
 ## Test and package
 

@@ -356,6 +356,21 @@ impl PyGame {
         self.search_analysis(py, nodes).map(|result| result.0)
     }
 
+    /// Can the mover (or opponent, without switching turns) force a win in
+    /// at most plies half-moves? Returns (answer, nodes), or None on budget exhaustion.
+    /// False excludes a win within this horizon only. It does not prove a draw.
+    #[pyo3(signature = (plies, nodes=4_000_000, opponent=false))]
+    fn can_force_win(
+        &self,
+        py: Python,
+        plies: u8,
+        nodes: u64,
+        opponent: bool,
+    ) -> PyResult<Option<(bool, u64)>> {
+        py.allow_threads(|| search::can_force_win(&self.inner, nodes, plies, opponent))
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
     fn clone(&self) -> PyGame {
         PyGame {
             inner: self.inner.clone(),
@@ -365,7 +380,7 @@ impl PyGame {
 
 #[pymodule]
 fn ruspy_city(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("ENGINE_VERSION", "expert-v5")?;
+    m.add("ENGINE_VERSION", "expert-v6")?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyMove>()?;
     Ok(())

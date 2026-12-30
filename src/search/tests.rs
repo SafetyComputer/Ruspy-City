@@ -104,6 +104,16 @@ fn proofs_for_both_turns_and_mate_distance() {
             reference.blue_turn ^= switch;
             let expected = brute_score(&mut reference, 0);
             counts[(expected.signum() + 1) as usize] += 1;
+            for horizon in 1..=6 {
+                for opponent in [false, true] {
+                    let (found, nodes) = can_force_win(&reference, 100_000, horizon, opponent)
+                        .unwrap()
+                        .unwrap();
+                    let score = if opponent { -expected } else { expected };
+                    assert_eq!(found, score >= WIN - i32::from(horizon));
+                    assert!((1..=100_000).contains(&nodes));
+                }
+            }
             for distance in [false, true] {
                 let (mv, result, nodes, plies) =
                     solve(&game, 100_000, switch, distance).unwrap().unwrap();
@@ -263,7 +273,7 @@ fn distances(pos: Position, start: u8, obstacle: u8) -> [i32; 64] {
     distance
 }
 
-fn reference_eval(pos: Position, leaf: bool) -> i32 {
+fn reference_eval(pos: Position) -> i32 {
     let a = distances(pos, pos.us, pos.them);
     let b = distances(pos, pos.them, pos.us);
     let mut total = 0;
@@ -283,7 +293,7 @@ fn reference_eval(pos: Position, leaf: bool) -> i32 {
                 }
             }
         }
-        total += sign * (if leaf { 180 } else { 90 }) * (degrees / 2 - cells + 1);
+        total += sign * 90 * (degrees / 2 - cells + 1);
     }
     for (us, them) in a.into_iter().zip(b) {
         if us == 100 && them == 100 {
@@ -294,7 +304,6 @@ fn reference_eval(pos: Position, leaf: bool) -> i32 {
         let turns = (them + 2) / 3 - (us + 2) / 3;
         total += if turns == 0 { 12 } else { 20 * turns.signum() };
         for (d, w) in [(1, 4), (2, 4), (3, 6)] {
-            let w = if leaf { -2 * w } else { w };
             total += w * (i32::from(us <= d) - i32::from(them <= d));
         }
     }
@@ -310,19 +319,17 @@ fn turn_races_and_leaf_bounds() {
             let mut game = Game::new(w, h);
             while !game.game_over() {
                 let (layout, pos) = Layout::from_game(&game);
-                for (weights, leaf) in [(Weights::LEAF, true), (Weights::LOCAL, false)] {
-                    let want = reference_eval(pos, leaf);
-                    assert_eq!(pos.evaluate(weights), want);
-                    assert_eq!(pos.scalar_eval(weights), want);
-                }
-                let weights = Weights::LEAF;
-                let eval = pos.evaluate(weights);
+                let want = reference_eval(pos);
+                let eval = pos.evaluate();
+                assert_eq!(eval, want);
+                assert_eq!(pos.scalar_eval(), want);
                 let horizon = pos
                     .actions((pos.right, pos.down))
                     .map(|mv| pos.play(mv).terminal(1).map_or(eval, |score| -score))
                     .max()
                     .unwrap();
                 let mut search = Search {
+                    root_work: [0; 7 * 8 * 4],
                     leader: None,
                     layout,
                     full_width: false,
@@ -362,18 +369,45 @@ fn territory_resilience_distinguishes_equal_area() {
 }
 
 #[test]
+fn root_work_only_counts_finished_subtrees() {
+    let game = Game::new(7, 7);
+    let (mut search, pos, _, _) = root(&game, 10_000).unwrap();
+    assert!(search.root_work.iter().all(|&n| n == 0));
+    let (score, mv) = search.negamax(pos, 2, 0, -INF, INF).unwrap();
+    for action in pos.actions((pos.right, pos.down)) {
+        assert!(search.root_work[action.0 as usize] > 0);
+    }
+    // The root itself is the only node outside a child search.
+    assert_eq!(search.root_work.iter().sum::<u64>(), search.nodes - 1);
+    let completed = search.root_work;
+    search.leader = Some((score, mv, 2));
+    search.limit = search.nodes + 2;
+    assert!(search.negamax(pos, 3, 0, -INF, INF).is_none());
+    assert_eq!(search.root_work, completed);
+}
+
+#[test]
 fn completed_root_comparison_survives_a_later_abort() {
     let game = Game::new(7, 7);
-    for (budget, changed) in [(6_000, false), (8_000, true)] {
+    // Move ordering changes when a challenger finishes. Exercise cancellation
+    // on both sides of that boundary without hardcoding its exact node number.
+    let mut seen = [false; 2];
+    for budget in (2_000..=12_000).step_by(500) {
         let (mut search, pos, _, _) = root(&game, budget).unwrap();
         for depth in 1..=4 {
             let (score, mv) = search.negamax(pos, depth, 0, -INF, INF).unwrap();
             search.leader = Some((score, mv, depth));
         }
         let previous = search.leader.unwrap();
-        assert!(search.negamax(pos, 5, 0, -INF, INF).is_none());
+        if search.negamax(pos, 5, 0, -INF, INF).is_some() {
+            continue;
+        }
         let (score, mv, depth) = search.leader.unwrap();
-        assert_eq!(mv != previous.1, changed);
+        let changed = mv != previous.1;
+        seen[usize::from(changed)] = true;
+        if !changed {
+            assert_eq!(score, previous.0);
+        }
         assert_eq!(depth, if changed { 5 } else { 4 });
         let entry = search.table[pos.index(search.table.len())];
         assert!(entry.pos != pos || entry.depth < 5);
@@ -383,7 +417,11 @@ fn completed_root_comparison_survives_a_later_abort() {
             (mv.to_move(), score, depth)
         );
         assert_eq!(answer.nodes, budget);
+        if seen == [true, true] {
+            break;
+        }
     }
+    assert_eq!(seen, [true, true]);
 }
 
 #[test]

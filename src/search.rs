@@ -128,26 +128,6 @@ impl Layout {
     }
 }
 
-// At the horizon, weigh independent routes heavily. For ordering at
-// depths two and three, favor immediate reach so that tactical responses
-// are tried before the tail of the move list can be skipped.
-#[derive(Clone, Copy)]
-struct Weights {
-    reach: i32,
-    cycle: i32,
-}
-
-impl Weights {
-    const LEAF: Self = Self {
-        reach: -2,
-        cycle: 180,
-    };
-    const LOCAL: Self = Self {
-        reach: 1,
-        cycle: 90,
-    };
-}
-
 impl Position {
     #[inline(always)]
     fn expand(self, set: u64) -> u64 {
@@ -222,7 +202,7 @@ impl Position {
     // Each SSE2 lane represents one player's cumulative flood. The same
     // shifts work for both players and crossing the opposing token is forbidden.
     #[cfg(target_arch = "x86_64")]
-    fn evaluate(self, weights: Weights) -> i32 {
+    fn evaluate(self) -> i32 {
         use std::arch::x86_64::*;
 
         // SAFETY: SSE2 is part of the x86-64 baseline. No memory is accessed
@@ -263,7 +243,7 @@ impl Position {
                 let (x2, _) = step();
                 let (x3, done) = step();
                 if first {
-                    score += weights.reach * (4 * (diff(x1) + diff(x2)) + 6 * diff(x3));
+                    score += 4 * (diff(x1) + diff(x2)) + 6 * diff(x3);
                     first = false;
                 }
                 // A lead at a multiple of three is a lead in whole turns.
@@ -277,17 +257,17 @@ impl Position {
             // raises this to +20 or lowers it to -20.
             score += 8 * low(early).count_ones() as i32 - 32 * high(early).count_ones() as i32;
             let resilience = self.cycles(low(one)) - self.cycles(high(one));
-            score + weights.cycle * resilience + 11 * diff(one) + 10 * diff(two) + 14 * diff(three)
+            score + 90 * resilience + 11 * diff(one) + 10 * diff(two) + 14 * diff(three)
         }
     }
 
     #[cfg(not(target_arch = "x86_64"))]
-    fn evaluate(self, weights: Weights) -> i32 {
-        self.scalar_eval(weights)
+    fn evaluate(self) -> i32 {
+        self.scalar_eval()
     }
 
     #[cfg(any(test, not(target_arch = "x86_64")))]
-    fn scalar_eval(self, weights: Weights) -> i32 {
+    fn scalar_eval(self) -> i32 {
         // Race two flood fills, blocking the opposing token. Track both
         // individual steps and whole turns. A square both players can
         // reach on the same turn has extra value to the player on move.
@@ -324,8 +304,7 @@ impl Position {
             let (x2, y2, _) = step();
             let (x3, y3, done) = step();
             if first {
-                score +=
-                    weights.reach * (4 * (balance(x1, y1) + balance(x2, y2)) + 6 * balance(x3, y3));
+                score += 4 * (balance(x1, y1) + balance(x2, y2)) + 6 * balance(x3, y3);
                 first = false;
             }
             let turn = !claimed;
@@ -339,7 +318,7 @@ impl Position {
         // region. Independent cycles reward alternate routes through it.
         let resilience = self.cycles(won | a) - self.cycles(lost | b);
         score
-            + weights.cycle * resilience
+            + 90 * resilience
             + 11 * balance(won, lost)
             + 10 * balance(two, two_opp)
             + 14 * balance(three, three_opp)
@@ -406,6 +385,9 @@ impl Position {
 }
 
 struct Search {
+    // Last completed subtree size by absolute move, including PVS rechecks.
+    // This is local to one decision and never contributes to a position score.
+    root_work: [u64; 7 * 8 * 4],
     // Completed root comparisons only. Never written to the table on abort.
     leader: Option<(i32, Action, u8)>,
     layout: Layout,
@@ -471,7 +453,7 @@ impl Search {
                 let mv = pos.actions((pos.right, pos.down)).next().unwrap();
                 return Some((-pos.play(mv).terminal(ply + 1).unwrap(), mv));
             }
-            let score = pos.evaluate(Weights::LEAF);
+            let score = pos.evaluate();
             if score >= beta {
                 return Some((score, Action::NONE));
             }
@@ -547,11 +529,16 @@ impl Search {
                     let key = if depth == 1 {
                         0
                     } else {
-                        pos.play(mv).evaluate(if depth <= 3 {
-                            Weights::LOCAL
-                        } else {
-                            Weights::LEAF
-                        })
+                        pos.play(mv).evaluate()
+                    };
+                    // The incumbent is tried first. Prioritize alternatives
+                    // that were expensive to refute in the preceding iteration.
+                    // One doubling is worth 70 ordering units. Lower keys go first.
+                    let key = if ply == 0 {
+                        let work = self.root_work[mv.0 as usize];
+                        key - 70 * (work + 1).ilog2() as i32
+                    } else {
+                        key
                     };
                     ordered[count] = (key << 8) | i32::from(mv.0);
                     count += 1;
@@ -577,6 +564,7 @@ impl Search {
                 }
                 let mv = Action(key as u8);
                 let child = pos.play(mv);
+                let before = self.nodes;
                 let mut value;
                 if tried == 0 {
                     value = -self.negamax(child, depth - 1, ply + 1, -beta, -alpha)?.0;
@@ -613,6 +601,9 @@ impl Search {
                     if value > alpha && value < beta {
                         value = -self.negamax(child, depth - 1, ply + 1, -beta, -alpha)?.0;
                     }
+                }
+                if ply == 0 {
+                    self.root_work[mv.0 as usize] = self.nodes - before;
                 }
                 tried += 1;
                 if value > best {
@@ -680,6 +671,7 @@ fn root(game: &Game, limit: u64) -> Result<(Search, Position, u8, i32), &'static
     let remaining = ((active & pos.right).count_ones() + (active & pos.down).count_ones()) as u8;
     let cycles = pos.cycles(active);
     let search = Search {
+        root_work: [0; 7 * 8 * 4],
         leader: None,
         full_width: remaining <= 12,
         layout,
@@ -714,6 +706,35 @@ pub(super) fn solve(
     Ok(answer.map(|(score, action)| {
         let plies = (distance && score != 0).then(|| (WIN - score.abs()) as u8);
         (action.to_move(), score.signum(), search.nodes, plies)
+    }))
+}
+
+// Decide a bounded tactical question using a fresh full-width search. The
+// final ply is already handled by the immediate-cut scan at depth zero.
+// Nonterminal evaluations are strictly inside the mate band and cannot
+// satisfy this window. A negative answer says nothing beyond the horizon.
+pub(super) fn can_force_win(
+    game: &Game,
+    limit: u64,
+    plies: u8,
+    opponent: bool,
+) -> Result<Option<(bool, u64)>, &'static str> {
+    if !(1..=MAX_PLY as u8).contains(&plies) {
+        return Err("Expected a horizon of 1 to 84 plies");
+    }
+    let (mut search, pos, remaining, _) = root(game, limit)?;
+    search.full_width = true;
+    let horizon = plies.min(remaining);
+    let threshold = WIN - i32::from(horizon);
+    let alpha = if opponent { -threshold } else { threshold - 1 };
+    let result = search.negamax(pos, horizon - 1, 0, alpha, alpha + 1);
+    Ok(result.map(|(score, _)| {
+        let forced = if opponent {
+            score <= alpha
+        } else {
+            score > alpha
+        };
+        (forced, search.nodes)
     }))
 }
 

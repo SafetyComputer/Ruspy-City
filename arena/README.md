@@ -49,14 +49,28 @@ python arena/report.py target/league-01/verify/match.json
 | --- | --- |
 | `action` | 推荐的合法动作编号 |
 | `score` | 当前行棋方视角的搜索分 |
-| `depth` | 所选走法完成比较的深度。v5 可能尚未搜完该层其他候选 |
+| `depth` | 所选走法完成比较的深度。v5、v6 可能尚未搜完该层其他候选 |
 | `nodes` | 实际访问节点数 |
 | `error` | 请求非法或已终局时仅返回此字段，仍可处理下一行 |
 
-已打包的 Windows 命令行棋手可直接用 `Ruspy-City-Bot-v4.exe --nodes 150000`，输入输出协议相同。若需从源码生成，使用[桌面版构建环境](../README.md)里安装了当前引擎的 Python，从仓库根目录运行以下命令，输出目录请选新路径。
+已打包的 Windows 命令行棋手可直接用 `Ruspy-City-Bot-v6.exe --nodes 150000`，输入输出协议相同。若需从源码生成，使用[桌面版构建环境](../README.md)里安装了当前引擎的 Python，从仓库根目录运行以下命令，输出目录请选新路径。
 
 ```powershell
-& $python -m PyInstaller --console --onefile --noupx --name Ruspy-City-Bot-v4 --icon "$PWD/resources/logo/icon.ico" --workpath target/bot/build --specpath target/bot --distpath dist/bot --exclude-module torch --exclude-module PySide6 arena/bot.py
+& $python -m PyInstaller --console --onefile --noupx --name Ruspy-City-Bot-v6 --icon "$PWD/resources/logo/icon.ico" --workpath target/bot/build --specpath target/bot --distpath dist/bot --exclude-module torch --exclude-module PySide6 arena/bot.py
 ```
 
 外部裁判负责执色、总计时、动作合法性及终局裁决。此接口可供本地比赛使用，具体赛事若另有协议，仍需按其规则对接。
+
+
+## 复查搜索中的强制胜负
+
+```powershell
+python run_expert.py audit-search arena/cases/v6-horizon.json --against 84e012e --budgets 200000 1200000 4000000 --proof-nodes 1000000 --win-in 9 --jobs 4 --out target/audit-v6.json
+```
+
+输入是 JSON 二维数组，每行是一份从 7 路空盘开始、尚未终局的动作序列。可去掉 `--against` 只查当前引擎，或以 `--baseline` 加载可信的本地原生库。可用 `--out` 将每次选招和结论写入新文件。预算必须严格递增。各项计数按引擎和预算分别统计。
+
+- `confirmed` 表示全宽搜索确认了本方所选走法能在报出的手数内取胜，或对方无论本方如何抵抗都能在该期限内取胜。允许更快取胜。`refuted` 表示无法在该期限内做到，不代表最终胜负颠倒。`unknown` 表示验证耗尽预算。`heuristic` 指没有报出强制胜负。
+- `changed` 表示相对上一档预算换招的局面数。多种走法可能同样好。
+- `--win-in 9` 还会独立检查 9 手内是否有必胜招。`kept` 和 `missed` 分别表示保留或错过该期限内的胜利，`unavailable` 表示不存在该机会。`unknown_position` 和 `unknown_move` 区分未能证明原局面和未能验证所选走法。每次证明都有独立的节点上限。
+- [样本来源和局限](V6.md)中有完整说明。这个集合含有来自同一盘棋的相邻局面，不能用于推算比赛胜率。

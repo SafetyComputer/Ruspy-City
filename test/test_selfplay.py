@@ -43,9 +43,17 @@ class LeagueTests(unittest.TestCase):
         self.assertEqual(list(map(len, odd)), [5, 9, 7, 11, 9, 13])
         self.assertEqual(odd, selfplay.generate(Game, "17/verify", 6, set(), **options))
         even = selfplay.generate(Game, "17/verify", 6, set())
-        for i, (blue, green) in enumerate(zip(even, odd)):
-            n = len(blue) - 4 * (i % 2)
-            self.assertEqual(blue[:n], green[:n])
+        # The extra ply can trigger rejection even when both generators
+        # start with the same random segment. Compare the first accepted
+        # example and force a rejection to check isolation between indices.
+        self.assertEqual(even[0], odd[0][:-1])
+        blocked = {selfplay.position_key(position(odd[0]))}
+        replacement = selfplay.generate(Game, "17/verify", 6, blocked, **options)
+        self.assertNotEqual(replacement[0], odd[0])
+        self.assertEqual(replacement[1:], odd[1:])
+        for blue, green in zip(even, odd):
+            self.assertEqual(len(blue) + 1, len(green))
+            self.assertLess(abs(position(green).search_analysis(4096)[1]), 29_916)
         pair = [search_match.play_game(Game, Game, odd[0], 0, side, 1024, 1024)
                 for side in range(2)]
         self.assertEqual(pair[0]["Moves"], pair[1]["Moves"])
@@ -131,6 +139,45 @@ class LeagueTests(unittest.TestCase):
                     key = selfplay.position_key(position(prefix))
                     self.assertNotIn(key, seen)
                     seen.add(key)
+
+    def test_v6_budget_replays_and_replication(self):
+        root = Path(__file__).resolve().parents[1] / "arena" / "results" / "v6"
+        seen = set()
+        builds = {}
+        suites = {}
+        for label, pairs, budget in [("v3-4m", 96, 4_000_000),
+                                     ("v3-1200k", 96, 1_200_000),
+                                     ("v3-200k", 96, 200_000),
+                                     ("v3-repeat-4m", 48, 4_000_000),
+                                     ("v5-4m", 24, 4_000_000)]:
+            match = json.loads((root / f"{label}.json").read_text(encoding="utf-8"))
+            settings = match["settings"]
+            self.assertEqual(settings["engine"], "expert-v6")
+            self.assertEqual(settings["baseline_engine"], "expert-" + label[:2])
+            for side, engine in [("candidate", "v6"), ("baseline", label[:2])]:
+                digest = settings[f"{side}_sha256"]
+                self.assertEqual(builds.setdefault(engine, digest), digest)
+            self.assertEqual(settings["nodes"], budget)
+            self.assertEqual(settings["other_nodes"], budget)
+            self.assertEqual(settings["openings"], list(range(pairs)))
+            self.assertEqual(len(settings["strata"]), 2)
+            prefixes = [g["prefix"] for g in match["games"][::2]]
+            self.assertEqual(len(prefixes), pairs)
+            for parity, group in enumerate(settings["strata"]):
+                self.assertEqual(group["pairs"], pairs // 2)
+                self.assertEqual(group["first_opening"], parity * (pairs // 2))
+                self.assertEqual(int(group["green_to_move"]), parity)
+                start = group["first_opening"]
+                for prefix in prefixes[start:start + group["pairs"]]:
+                    self.assertEqual(len(prefix) % 2, parity)
+            suites[label] = prefixes
+            if budget == 4_000_000:
+                for prefix in prefixes:
+                    key = selfplay.position_key(position(prefix))
+                    self.assertNotIn(key, seen)
+                    seen.add(key)
+        self.assertEqual(suites["v3-4m"], suites["v3-1200k"])
+        self.assertEqual(suites["v3-4m"], suites["v3-200k"])
 
     def test_direction_and_constant_scores(self):
         report = {"pairs": 30, "candidate_score_ci95": None,

@@ -95,8 +95,9 @@ def round_robin_args(argv):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     arena = {"match": "search_match", "review": "review_game", "bot": "bot",
-             "endgames": "endgames", "zugzwang": "zugzwang", "check-endgames": "check_endgames"}
-    parser.add_argument("mode", nargs="?", choices=["play", "test", "league", "round-robin", *arena], default="play")
+             "league": "selfplay", "audit-search": "audit_search", "endgames": "endgames",
+             "zugzwang": "zugzwang", "check-endgames": "check_endgames"}
+    parser.add_argument("mode", nargs="?", choices=["play", "test", "round-robin", *arena], default="play")
     parser.add_argument("args", nargs=argparse.REMAINDER, help="arguments for the selected arena tool")
     args = parser.parse_args()
     if args.mode in ("play", "test") and args.args:
@@ -135,9 +136,7 @@ def main():
         shutil.copyfile(target / "release" / library, Path(directory) / extension)
         env["PYTHONPATH"] = os.pathsep.join([directory, str(ROOT)])
         command = [sys.executable, "-B"]
-        if args.mode in arena:
-            command.extend([str(ROOT / "arena" / (arena[args.mode] + ".py")), *args.args])
-        elif args.mode == "league":
+        if args.mode in ("league", "audit-search"):
             outer = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
             outer.add_argument("--against", help="trusted local Git revision")
             known, rest = outer.parse_known_args(args.args)
@@ -153,7 +152,9 @@ def main():
                     parser.error(str(error))
                 path = historical_engine(commit, directory, env, cargo, flags, library, extension)
                 rest.extend(["--baseline", str(path), "--baseline-commit", commit])
-            command.extend([str(ROOT / "arena" / "selfplay.py"), *rest])
+            args.args = rest
+        if args.mode in arena:
+            command.extend([str(ROOT / "arena" / (arena[args.mode] + ".py")), *args.args])
         elif args.mode == "round-robin":
             command.extend([str(ROOT / "arena" / "round_robin.py"),
                             "--nodes", str(tournament.nodes), "--pairs", str(tournament.pairs),
