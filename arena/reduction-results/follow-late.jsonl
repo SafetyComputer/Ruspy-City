@@ -1,0 +1,5 @@
+{"source": "hist-v6-v3.json", "game": 44, "ply": 30, "base": 76, "escape": 62, "deadline": 10, "proof_budget": 12000000, "policy": "late", "attempts": {"12": [false, 356207], "14": [false, 3603336], "16": null}, "guard_outcome": null}
+{"source": "confirm-duocache-v6.json", "game": 66, "ply": 27, "base": 88, "escape": 79, "deadline": 8, "proof_budget": 12000000, "policy": "late", "attempts": {"10": [true, 90654]}, "guard_outcome": null}
+{"source": "qual-duocache-v6.json", "game": 0, "ply": 25, "base": 36, "escape": 41, "deadline": 8, "proof_budget": 12000000, "policy": "late", "attempts": {"10": [true, 308510]}, "guard_outcome": null}
+{"source": "qual-duocache-v6.json", "game": 47, "ply": 16, "base": 40, "escape": 45, "deadline": 8, "proof_budget": 12000000, "policy": "late", "attempts": {"10": [true, 299058]}, "guard_outcome": null}
+{"source": "screen-pressure-base.json", "game": 17, "ply": 36, "base": 95, "escape": 73, "deadline": 10, "proof_budget": 12000000, "policy": "late", "attempts": {"12": [false, 233668], "14": [false, 1008855], "16": [true, 1100168]}, "guard_outcome": null}

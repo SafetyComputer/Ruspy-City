@@ -1,0 +1,719 @@
+{
+  "games": {
+    "screen-sparse-base.json": {
+      "games": 32,
+      "pairs": 16,
+      "candidate": {
+        "wdl": {
+          "W": 13,
+          "D": 4,
+          "L": 15
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 6,
+            "D": 2,
+            "L": 8
+          },
+          "Green": {
+            "W": 7,
+            "D": 2,
+            "L": 7
+          }
+        },
+        "points": 15.0,
+        "score_rate": 0.46875,
+        "moves": 624,
+        "seconds_per_move": 0.6080347919871796,
+        "nodes_per_move": 1766114.0176282052
+      },
+      "baseline": {
+        "wdl": {
+          "W": 15,
+          "D": 4,
+          "L": 13
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 7,
+            "D": 2,
+            "L": 7
+          },
+          "Green": {
+            "W": 8,
+            "D": 2,
+            "L": 6
+          }
+        },
+        "points": 17.0,
+        "score_rate": 0.53125,
+        "moves": 625,
+        "seconds_per_move": 0.60298043248,
+        "nodes_per_move": 1749821.0144
+      },
+      "pair_wdl": {
+        "W": 4,
+        "D": 6,
+        "L": 6
+      },
+      "candidate_score_ci95": [
+        0.296875,
+        0.65625
+      ],
+      "paired_sign_p_two_sided": 0.75390625,
+      "time_stats": {
+        "candidate": {
+          "attempts": 624,
+          "timeouts": 0,
+          "midgame_count": 207,
+          "midgame_median_nodes": 2878720,
+          "midgame_completed": 14.251207729468598,
+          "midgame_selected": 14.289855072463768,
+          "median_ms": 892.13705,
+          "max_late_ms": 0.0
+        },
+        "baseline": {
+          "attempts": 625,
+          "timeouts": 0,
+          "midgame_count": 206,
+          "midgame_median_nodes": 2914176.0,
+          "midgame_completed": 14.33495145631068,
+          "midgame_selected": 14.383495145631068,
+          "median_ms": 892.1229,
+          "max_late_ms": 0.0
+        },
+        "first_free_score": 0.625,
+        "first_free_ci95": [
+          0.5,
+          0.75
+        ],
+        "unaffected_pairs": 16,
+        "candidate_score_without_flags": 0.46875
+      }
+    },
+    "screen-bound-base.json": {
+      "games": 32,
+      "pairs": 16,
+      "candidate": {
+        "wdl": {
+          "W": 14,
+          "D": 4,
+          "L": 14
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 7,
+            "D": 0,
+            "L": 9
+          },
+          "Green": {
+            "W": 7,
+            "D": 4,
+            "L": 5
+          }
+        },
+        "points": 16.0,
+        "score_rate": 0.5,
+        "moves": 611,
+        "seconds_per_move": 0.6206673900163666,
+        "nodes_per_move": 1719268.8052373158
+      },
+      "baseline": {
+        "wdl": {
+          "W": 14,
+          "D": 4,
+          "L": 14
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 5,
+            "D": 4,
+            "L": 7
+          },
+          "Green": {
+            "W": 9,
+            "D": 0,
+            "L": 7
+          }
+        },
+        "points": 16.0,
+        "score_rate": 0.5,
+        "moves": 610,
+        "seconds_per_move": 0.6105982763934427,
+        "nodes_per_move": 1792396.5540983607
+      },
+      "pair_wdl": {
+        "W": 5,
+        "D": 7,
+        "L": 4
+      },
+      "candidate_score_ci95": [
+        0.34375,
+        0.65625
+      ],
+      "paired_sign_p_two_sided": 1.0,
+      "time_stats": {
+        "candidate": {
+          "attempts": 611,
+          "timeouts": 0,
+          "midgame_count": 207,
+          "midgame_median_nodes": 2772992,
+          "midgame_completed": 14.289855072463768,
+          "midgame_selected": 14.347826086956522,
+          "median_ms": 892.1476,
+          "max_late_ms": 0.0
+        },
+        "baseline": {
+          "attempts": 610,
+          "timeouts": 0,
+          "midgame_count": 206,
+          "midgame_median_nodes": 2870144.0,
+          "midgame_completed": 14.514563106796116,
+          "midgame_selected": 14.572815533980583,
+          "median_ms": 892.1341,
+          "max_late_ms": 0.0
+        },
+        "first_free_score": 0.53125,
+        "first_free_ci95": [
+          0.359375,
+          0.703125
+        ],
+        "unaffected_pairs": 16,
+        "candidate_score_without_flags": 0.5
+      }
+    },
+    "screen-contour-base.json": {
+      "games": 32,
+      "pairs": 16,
+      "candidate": {
+        "wdl": {
+          "W": 12,
+          "D": 8,
+          "L": 12
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 4,
+            "D": 5,
+            "L": 7
+          },
+          "Green": {
+            "W": 8,
+            "D": 3,
+            "L": 5
+          }
+        },
+        "points": 16.0,
+        "score_rate": 0.5,
+        "moves": 610,
+        "seconds_per_move": 0.634283184590164,
+        "nodes_per_move": 1795902.2819672131
+      },
+      "baseline": {
+        "wdl": {
+          "W": 12,
+          "D": 8,
+          "L": 12
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 5,
+            "D": 3,
+            "L": 8
+          },
+          "Green": {
+            "W": 7,
+            "D": 5,
+            "L": 4
+          }
+        },
+        "points": 16.0,
+        "score_rate": 0.5,
+        "moves": 610,
+        "seconds_per_move": 0.6328923067213115,
+        "nodes_per_move": 1895484.6868852458
+      },
+      "pair_wdl": {
+        "W": 4,
+        "D": 8,
+        "L": 4
+      },
+      "candidate_score_ci95": [
+        0.359375,
+        0.640625
+      ],
+      "paired_sign_p_two_sided": 1.0,
+      "time_stats": {
+        "candidate": {
+          "attempts": 610,
+          "timeouts": 0,
+          "midgame_count": 205,
+          "midgame_median_nodes": 2819072,
+          "midgame_completed": 13.55609756097561,
+          "midgame_selected": 13.62439024390244,
+          "median_ms": 892.16625,
+          "max_late_ms": 0.0
+        },
+        "baseline": {
+          "attempts": 610,
+          "timeouts": 0,
+          "midgame_count": 206,
+          "midgame_median_nodes": 2976768.0,
+          "midgame_completed": 14.441747572815533,
+          "midgame_selected": 14.519417475728156,
+          "median_ms": 892.1467,
+          "max_late_ms": 0.0
+        },
+        "first_free_score": 0.5,
+        "first_free_ci95": [
+          0.328125,
+          0.671875
+        ],
+        "unaffected_pairs": 16,
+        "candidate_score_without_flags": 0.5
+      }
+    },
+    "confirm-bound-base.json": {
+      "games": 96,
+      "pairs": 48,
+      "candidate": {
+        "wdl": {
+          "W": 31,
+          "D": 12,
+          "L": 53
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 17,
+            "D": 5,
+            "L": 26
+          },
+          "Green": {
+            "W": 14,
+            "D": 7,
+            "L": 27
+          }
+        },
+        "points": 37.0,
+        "score_rate": 0.3854166666666667,
+        "moves": 1779,
+        "seconds_per_move": 0.6292901179314222,
+        "nodes_per_move": 1251900.073074761
+      },
+      "baseline": {
+        "wdl": {
+          "W": 53,
+          "D": 12,
+          "L": 31
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 27,
+            "D": 7,
+            "L": 14
+          },
+          "Green": {
+            "W": 26,
+            "D": 5,
+            "L": 17
+          }
+        },
+        "points": 59.0,
+        "score_rate": 0.6145833333333334,
+        "moves": 1794,
+        "seconds_per_move": 0.6151638337235229,
+        "nodes_per_move": 1291340.0546265328
+      },
+      "pair_wdl": {
+        "W": 6,
+        "D": 23,
+        "L": 19
+      },
+      "candidate_score_ci95": [
+        0.3072916666666667,
+        0.4635416666666667
+      ],
+      "paired_sign_p_two_sided": 0.01463329792022705,
+      "time_stats": {
+        "candidate": {
+          "attempts": 1779,
+          "timeouts": 1,
+          "midgame_count": 606,
+          "midgame_median_nodes": 1836928.0,
+          "midgame_completed": 13.678217821782178,
+          "midgame_selected": 13.745874587458745,
+          "median_ms": 892.3579,
+          "max_late_ms": 5.1173
+        },
+        "baseline": {
+          "attempts": 1794,
+          "timeouts": 1,
+          "midgame_count": 601,
+          "midgame_median_nodes": 1896960,
+          "midgame_completed": 13.9783693843594,
+          "midgame_selected": 14.039933444259567,
+          "median_ms": 892.3348,
+          "max_late_ms": 0.6817
+        },
+        "first_free_score": 0.53125,
+        "first_free_ci95": [
+          0.4322916666666667,
+          0.6302083333333334
+        ],
+        "unaffected_pairs": 46,
+        "candidate_score_without_flags": 0.3804347826086957
+      }
+    },
+    "confirm-bound-v3.json": {
+      "games": 96,
+      "pairs": 48,
+      "candidate": {
+        "wdl": {
+          "W": 48,
+          "D": 21,
+          "L": 27
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 27,
+            "D": 7,
+            "L": 14
+          },
+          "Green": {
+            "W": 21,
+            "D": 14,
+            "L": 13
+          }
+        },
+        "points": 58.5,
+        "score_rate": 0.609375,
+        "moves": 1775,
+        "seconds_per_move": 0.6309313225352113,
+        "nodes_per_move": 1242122.734084507
+      },
+      "baseline": {
+        "wdl": {
+          "W": 27,
+          "D": 21,
+          "L": 48
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 13,
+            "D": 14,
+            "L": 21
+          },
+          "Green": {
+            "W": 14,
+            "D": 7,
+            "L": 27
+          }
+        },
+        "points": 37.5,
+        "score_rate": 0.390625,
+        "moves": 1767,
+        "seconds_per_move": 0.6304965297679683,
+        "nodes_per_move": 1355181.5478211658
+      },
+      "pair_wdl": {
+        "W": 21,
+        "D": 19,
+        "L": 8
+      },
+      "candidate_score_ci95": [
+        0.5416666666666666,
+        0.6770833333333334
+      ],
+      "paired_sign_p_two_sided": 0.0241195447742939,
+      "time_stats": {
+        "candidate": {
+          "attempts": 1775,
+          "timeouts": 0,
+          "midgame_count": 602,
+          "midgame_median_nodes": 1811456.0,
+          "midgame_completed": 13.67109634551495,
+          "midgame_selected": 13.725913621262459,
+          "median_ms": 892.3831,
+          "max_late_ms": 0.0
+        },
+        "baseline": {
+          "attempts": 1767,
+          "timeouts": 0,
+          "midgame_count": 601,
+          "midgame_median_nodes": 1957120,
+          "midgame_completed": 12.464226289517471,
+          "midgame_selected": 12.464226289517471,
+          "median_ms": 892.3572,
+          "max_late_ms": 0.0
+        },
+        "first_free_score": 0.546875,
+        "first_free_ci95": [
+          0.4479166666666667,
+          0.6458333333333334
+        ],
+        "unaffected_pairs": 48,
+        "candidate_score_without_flags": 0.609375
+      }
+    },
+    "control-base-v3.json": {
+      "games": 96,
+      "pairs": 48,
+      "candidate": {
+        "wdl": {
+          "W": 42,
+          "D": 21,
+          "L": 33
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 16,
+            "D": 9,
+            "L": 23
+          },
+          "Green": {
+            "W": 26,
+            "D": 12,
+            "L": 10
+          }
+        },
+        "points": 52.5,
+        "score_rate": 0.546875,
+        "moves": 1816,
+        "seconds_per_move": 0.6001542337004405,
+        "nodes_per_move": 1835786.3408590308
+      },
+      "baseline": {
+        "wdl": {
+          "W": 33,
+          "D": 21,
+          "L": 42
+        },
+        "color_wdl": {
+          "Blue": {
+            "W": 10,
+            "D": 12,
+            "L": 26
+          },
+          "Green": {
+            "W": 23,
+            "D": 9,
+            "L": 16
+          }
+        },
+        "points": 43.5,
+        "score_rate": 0.453125,
+        "moves": 1813,
+        "seconds_per_move": 0.6048944073910645,
+        "nodes_per_move": 1942910.3154991725
+      },
+      "pair_wdl": {
+        "W": 16,
+        "D": 19,
+        "L": 13
+      },
+      "candidate_score_ci95": [
+        0.4635416666666667,
+        0.6302083333333334
+      ],
+      "paired_sign_p_two_sided": 0.711071103811264,
+      "time_stats": {
+        "candidate": {
+          "attempts": 1816,
+          "timeouts": 0,
+          "midgame_count": 603,
+          "midgame_median_nodes": 3006464,
+          "midgame_completed": 14.517412935323383,
+          "midgame_selected": 14.587064676616915,
+          "median_ms": 892.0412,
+          "max_late_ms": 0.0
+        },
+        "baseline": {
+          "attempts": 1813,
+          "timeouts": 0,
+          "midgame_count": 605,
+          "midgame_median_nodes": 3194112,
+          "midgame_completed": 13.100826446280992,
+          "midgame_selected": 13.100826446280992,
+          "median_ms": 892.0672,
+          "max_late_ms": 0.0
+        },
+        "first_free_score": 0.5364583333333334,
+        "first_free_ci95": [
+          0.4479166666666667,
+          0.625
+        ],
+        "unaffected_pairs": 48,
+        "candidate_score_without_flags": 0.546875
+      }
+    }
+  },
+  "openings": {
+    "total": 64,
+    "first4": 64,
+    "matched_prior": 0,
+    "matched_prior4": 2
+  },
+  "tactics": {
+    "easy": 238,
+    "lost": 667,
+    "attack": 473,
+    "defence": 1305,
+    "unknown": 74
+  },
+  "nine": {
+    "count": 1778,
+    "flagged_rows": 0,
+    "results": {
+      "attack": {
+        "base": {
+          "ok": 389,
+          "miss": 84,
+          "nodes": 10297,
+          "selected_depth": 7.789
+        },
+        "sparse": {
+          "ok": 397,
+          "miss": 76,
+          "saved": 12,
+          "new": 4,
+          "nodes": 10660,
+          "selected_depth": 7.746
+        },
+        "bound": {
+          "ok": 391,
+          "miss": 82,
+          "saved": 5,
+          "new": 3,
+          "nodes": 10360,
+          "selected_depth": 7.742
+        },
+        "contour": {
+          "ok": 393,
+          "miss": 80,
+          "new": 14,
+          "saved": 18,
+          "nodes": 11664,
+          "selected_depth": 7.729
+        },
+        "contact": {
+          "ok": 387,
+          "miss": 86,
+          "new": 2,
+          "nodes": 10319,
+          "selected_depth": 7.789
+        }
+      },
+      "defence": {
+        "base": {
+          "ok": 1193,
+          "miss": 112,
+          "nodes": 15153,
+          "selected_depth": 9
+        },
+        "sparse": {
+          "ok": 1200,
+          "miss": 105,
+          "new": 14,
+          "saved": 21,
+          "nodes": 16417,
+          "selected_depth": 9
+        },
+        "bound": {
+          "ok": 1202,
+          "miss": 103,
+          "saved": 11,
+          "new": 2,
+          "nodes": 16193,
+          "selected_depth": 9
+        },
+        "contour": {
+          "ok": 1212,
+          "miss": 93,
+          "saved": 43,
+          "new": 24,
+          "nodes": 19118,
+          "selected_depth": 9
+        },
+        "contact": {
+          "ok": 1201,
+          "miss": 104,
+          "saved": 8,
+          "nodes": 15194,
+          "selected_depth": 9
+        }
+      }
+    }
+  },
+  "matched": {
+    "count": 240,
+    "flagged_rows": 0,
+    "results": {
+      "attack": {
+        "base": {
+          "ok": 114,
+          "miss": 6,
+          "nodes": 98279,
+          "selected_depth": 20.592,
+          "completed_depth": 20.592
+        },
+        "sparse": {
+          "ok": 111,
+          "miss": 9,
+          "new": 5,
+          "saved": 2,
+          "nodes": 106692,
+          "selected_depth": 20.592,
+          "completed_depth": 20.592
+        },
+        "bound": {
+          "ok": 113,
+          "miss": 7,
+          "new": 5,
+          "saved": 4,
+          "nodes": 108721,
+          "selected_depth": 20.3,
+          "completed_depth": 20.3
+        },
+        "contour": {
+          "ok": 113,
+          "miss": 7,
+          "new": 3,
+          "saved": 2,
+          "nodes": 132903,
+          "selected_depth": 20.45,
+          "completed_depth": 20.45
+        }
+      },
+      "defence": {
+        "base": {
+          "ok": 120,
+          "nodes": 888016,
+          "selected_depth": 21.925,
+          "completed_depth": 21.883
+        },
+        "sparse": {
+          "ok": 119,
+          "miss": 1,
+          "new": 1,
+          "nodes": 887182,
+          "selected_depth": 21.425,
+          "completed_depth": 21.425
+        },
+        "bound": {
+          "ok": 118,
+          "miss": 2,
+          "new": 2,
+          "nodes": 826878,
+          "selected_depth": 21.3,
+          "completed_depth": 21.267
+        },
+        "contour": {
+          "ok": 120,
+          "nodes": 866234,
+          "selected_depth": 21.083,
+          "completed_depth": 21.042
+        }
+      }
+    }
+  }
+}
