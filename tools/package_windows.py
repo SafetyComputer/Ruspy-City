@@ -12,7 +12,6 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "Ruspy-City"
-BUNDLE = NAME + "-Expert-windows-x64"
 
 
 def main():
@@ -23,9 +22,13 @@ def main():
         parser.error("build this package on 64-bit Windows")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    archive = out / (BUNDLE + ".zip")
+    from ruspy_city import ENGINE_VERSION
+    if ENGINE_VERSION not in ("expert-v7", "expert-v8"):
+        parser.error("install the v7 or v8 release wheel before packaging")
+    bundle = f"{NAME}-Expert-{ENGINE_VERSION.split('-')[-1]}-windows-x64"
+    archive = out / (bundle + ".zip")
     report_dir = out / "verification"
-    for path in [archive, out / NAME, report_dir, out / (BUNDLE + ".sha256")]:
+    for path in [archive, out / NAME, report_dir, out / (bundle + ".sha256")]:
         if path.exists():
             parser.error(f"{path} exists. Use a fresh --out directory.")
 
@@ -59,7 +62,8 @@ def main():
         subprocess.run([str(exe), "--smoke-test", str(report_dir)], cwd=exe.parent,
                        env=env, check=True, timeout=240)
         report = json.loads((report_dir / "report.json").read_text(encoding="utf-8"))
-        if not report["ok"] or not report["frozen"] or report["platform"] != "windows":
+        if (not report["ok"] or not report["frozen"] or report["platform"] != "windows"
+                or report.get("engine") != ENGINE_VERSION):
             raise RuntimeError(report)
 
     with archive.open("rb") as file:

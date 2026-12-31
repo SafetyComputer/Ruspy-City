@@ -1,0 +1,333 @@
+{
+  "wdl": {
+    "n": 1149,
+    "profiles": {
+      "A3": {
+        "kept": 940,
+        "miss": 194,
+        "unknown": 15
+      },
+      "A5": {
+        "kept": 1028,
+        "miss": 109,
+        "unknown": 12
+      },
+      "A7": {
+        "kept": 1068,
+        "miss": 66,
+        "unknown": 15
+      },
+      "B3": {
+        "kept": 938,
+        "miss": 195,
+        "unknown": 16
+      },
+      "B5": {
+        "kept": 1054,
+        "miss": 80,
+        "unknown": 15
+      },
+      "B7": {
+        "kept": 1100,
+        "miss": 39,
+        "unknown": 10
+      },
+      "C3": {
+        "kept": 964,
+        "miss": 171,
+        "unknown": 14
+      },
+      "C5": {
+        "kept": 1071,
+        "miss": 66,
+        "unknown": 12
+      },
+      "D3": {
+        "kept": 963,
+        "miss": 173,
+        "unknown": 13
+      },
+      "D5": {
+        "kept": 1044,
+        "miss": 91,
+        "unknown": 14
+      },
+      "no_reduction7": {
+        "kept": 1086,
+        "miss": 50,
+        "unknown": 13
+      },
+      "no_tail7": {
+        "kept": 1084,
+        "miss": 51,
+        "unknown": 14
+      },
+      "played": {
+        "kept": 1139,
+        "unknown": 10
+      },
+      "pressure7": {
+        "kept": 1071,
+        "miss": 65,
+        "unknown": 13
+      },
+      "shield7": {
+        "kept": 1077,
+        "miss": 57,
+        "unknown": 15
+      }
+    },
+    "pairs": {
+      "A3/B3": {
+        "kept": 927,
+        "miss": 184,
+        "introduced": 11,
+        "rescued": 10,
+        "unknown": 17
+      },
+      "B3/C3": {
+        "kept": 913,
+        "miss": 149,
+        "rescued": 46,
+        "introduced": 21,
+        "unknown": 20
+      },
+      "A3/D3": {
+        "kept": 917,
+        "miss": 152,
+        "introduced": 20,
+        "rescued": 42,
+        "unknown": 18
+      },
+      "D3/C3": {
+        "kept": 949,
+        "miss": 160,
+        "rescued": 13,
+        "unknown": 16,
+        "introduced": 11
+      },
+      "A5/B5": {
+        "kept": 1004,
+        "miss": 63,
+        "rescued": 46,
+        "introduced": 17,
+        "unknown": 19
+      },
+      "A7/B7": {
+        "kept": 1055,
+        "rescued": 37,
+        "miss": 29,
+        "introduced": 10,
+        "unknown": 18
+      },
+      "A5/D5": {
+        "kept": 998,
+        "introduced": 24,
+        "rescued": 43,
+        "miss": 66,
+        "unknown": 18
+      },
+      "B5/C5": {
+        "kept": 1040,
+        "miss": 54,
+        "rescued": 26,
+        "introduced": 11,
+        "unknown": 18
+      },
+      "A7/no_tail7": {
+        "kept": 1062,
+        "miss": 47,
+        "introduced": 4,
+        "rescued": 19,
+        "unknown": 17
+      },
+      "A7/no_reduction7": {
+        "kept": 1048,
+        "rescued": 30,
+        "introduced": 14,
+        "miss": 36,
+        "unknown": 21
+      },
+      "A7/shield7": {
+        "kept": 1063,
+        "miss": 54,
+        "introduced": 3,
+        "rescued": 12,
+        "unknown": 17
+      },
+      "A7/pressure7": {
+        "kept": 1063,
+        "miss": 61,
+        "introduced": 4,
+        "unknown": 16,
+        "rescued": 5
+      }
+    }
+  },
+  "in9": {
+    "n": 79,
+    "profiles": {
+      "A3": {
+        "kept": 33,
+        "miss": 46
+      },
+      "A5": {
+        "kept": 39,
+        "miss": 40
+      },
+      "A7": {
+        "kept": 43,
+        "miss": 36
+      },
+      "A9": {
+        "kept": 54,
+        "miss": 25
+      },
+      "B3": {
+        "kept": 33,
+        "miss": 46
+      },
+      "B5": {
+        "kept": 51,
+        "miss": 28
+      },
+      "B7": {
+        "kept": 70,
+        "miss": 8,
+        "unfinished": 1
+      },
+      "B9": {
+        "kept": 79
+      },
+      "C3": {
+        "kept": 33,
+        "miss": 46
+      },
+      "C5": {
+        "kept": 59,
+        "miss": 20
+      },
+      "D3": {
+        "kept": 29,
+        "miss": 50
+      },
+      "D5": {
+        "kept": 40,
+        "miss": 39
+      },
+      "no_reduction7": {
+        "kept": 63,
+        "miss": 16
+      },
+      "no_reduction9": {
+        "kept": 74,
+        "miss": 5
+      },
+      "no_tail7": {
+        "kept": 46,
+        "miss": 33
+      },
+      "no_tail9": {
+        "kept": 54,
+        "miss": 25
+      },
+      "pressure7": {
+        "kept": 44,
+        "miss": 35
+      },
+      "shield7": {
+        "kept": 47,
+        "miss": 32
+      }
+    },
+    "pairs": {
+      "A3/B3": {
+        "kept": 30,
+        "miss": 43,
+        "introduced": 3,
+        "rescued": 3
+      },
+      "B3/C3": {
+        "kept": 29,
+        "miss": 42,
+        "introduced": 4,
+        "rescued": 4
+      },
+      "A3/D3": {
+        "kept": 26,
+        "miss": 43,
+        "introduced": 7,
+        "rescued": 3
+      },
+      "D3/C3": {
+        "kept": 27,
+        "miss": 44,
+        "introduced": 2,
+        "rescued": 6
+      },
+      "A5/B5": {
+        "kept": 35,
+        "rescued": 16,
+        "miss": 24,
+        "introduced": 4
+      },
+      "A7/B7": {
+        "kept": 42,
+        "rescued": 28,
+        "miss": 8,
+        "unknown": 1
+      },
+      "A9/B9": {
+        "kept": 54,
+        "rescued": 25
+      },
+      "A5/D5": {
+        "kept": 36,
+        "rescued": 4,
+        "miss": 36,
+        "introduced": 3
+      },
+      "B5/C5": {
+        "kept": 50,
+        "miss": 19,
+        "rescued": 9,
+        "introduced": 1
+      },
+      "A7/no_tail7": {
+        "kept": 42,
+        "rescued": 4,
+        "miss": 32,
+        "introduced": 1
+      },
+      "A7/no_reduction7": {
+        "kept": 40,
+        "rescued": 23,
+        "miss": 13,
+        "introduced": 3
+      },
+      "A9/no_tail9": {
+        "kept": 49,
+        "miss": 20,
+        "introduced": 5,
+        "rescued": 5
+      },
+      "A9/no_reduction9": {
+        "kept": 52,
+        "rescued": 22,
+        "miss": 3,
+        "introduced": 2
+      },
+      "A7/shield7": {
+        "kept": 43,
+        "rescued": 4,
+        "miss": 32
+      },
+      "A7/pressure7": {
+        "kept": 39,
+        "rescued": 5,
+        "miss": 31,
+        "introduced": 4
+      }
+    }
+  }
+}

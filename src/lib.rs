@@ -306,53 +306,151 @@ impl PyGame {
     }
 
     fn get_available_actions(&mut self) -> Vec<i32> {
-        let start = if self.inner.blue_turn {
-            self.inner.blue_position
-        } else {
-            self.inner.green_position
-        };
         self.inner
             .possible_moves()
             .iter()
-            .map(|mv| {
-                let dir = match mv.place_wall {
-                    Direction::Up => 0,
-                    Direction::Left => 1,
-                    Direction::Down => 2,
-                    Direction::Right => 3,
-                };
-                let relative = (mv.destination.x - start.x, mv.destination.y - start.y);
-                pos_to_action(relative) * 4 + dir
-            })
+            .map(|&mv| self.inner.action_for(mv, self.inner.blue_turn))
             .collect()
     }
 
-    /// (action, score for the side to move, completed depth, nodes visited)
+    #[cfg(feature = "training")]
+    fn training_rows(&mut self) -> PyResult<Vec<(i32, Vec<i32>)>> {
+        if (self.inner.width, self.inner.height) != (7, 7) || self.inner.game_over() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Expected a live 7x7 position",
+            ));
+        }
+        Ok(search::training_rows(&self.inner))
+    }
+
+    /// (action, score for the side to move, selected move depth, nodes visited)
+    /// The final comparison can finish before all root siblings are searched.
     #[pyo3(signature = (nodes=4_000_000))]
     fn search_analysis(&self, py: Python, nodes: u64) -> PyResult<(i32, i32, u8, u64)> {
         let result = py
             .allow_threads(|| search::analyse(&self.inner, nodes))
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        let start = if self.inner.blue_turn {
-            self.inner.blue_position
-        } else {
-            self.inner.green_position
-        };
-        let mv = result.mv;
-        let dir = match mv.place_wall {
-            Direction::Up => 0,
-            Direction::Left => 1,
-            Direction::Down => 2,
-            Direction::Right => 3,
-        };
-        let action =
-            pos_to_action((mv.destination.x - start.x, mv.destination.y - start.y)) * 4 + dir;
+        let action = self.inner.action_for(result.mv, self.inner.blue_turn);
         Ok((action, result.score, result.depth, result.nodes))
+    }
+
+    /// Exact (action, mover outcome, visited nodes, decisive plies) or None if the
+    /// budget is exhausted. switch_turn asks a counterfactual without
+    /// changing the board. Passing is never legal in an actual game.
+    /// distance=true optimizes for shortest win / longest resistance.
+    /// The last field is None in a draw or if distances were not requested.
+    #[pyo3(signature = (nodes=4_000_000, switch_turn=false, distance=false))]
+    fn solve_endgame(
+        &self,
+        py: Python,
+        nodes: u64,
+        switch_turn: bool,
+        distance: bool,
+    ) -> PyResult<Option<(i32, i32, u64, Option<u8>)>> {
+        let solution = py
+            .allow_threads(|| search::solve(&self.inner, nodes, switch_turn, distance))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        Ok(solution.map(|(mv, outcome, used, plies)| {
+            (
+                self.inner
+                    .action_for(mv, self.inner.blue_turn ^ switch_turn),
+                outcome,
+                used,
+                plies,
+            )
+        }))
     }
 
     #[pyo3(signature = (nodes=4_000_000))]
     fn search_best_move(&self, py: Python, nodes: u64) -> PyResult<i32> {
         self.search_analysis(py, nodes).map(|result| result.0)
+    }
+
+    /// Can the mover (or opponent, without switching turns) force a win in
+    /// at most plies half-moves? Returns (answer, nodes), or None on budget exhaustion.
+    /// False excludes a win within this horizon only. It does not prove a draw.
+    #[pyo3(signature = (plies, nodes=4_000_000, opponent=false))]
+    fn can_force_win(
+        &self,
+        py: Python,
+        plies: u8,
+        nodes: u64,
+        opponent: bool,
+    ) -> PyResult<Option<(bool, u64)>> {
+        py.allow_threads(|| search::can_force_win(&self.inner, nodes, plies, opponent))
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// (action, score, selected depth, nodes, fully completed depth).
+    fn search_timed(&self, py: Python, nanoseconds: u64) -> PyResult<(i32, i32, u8, u64, u8)> {
+        if !(1..=86_400_000_000_000).contains(&nanoseconds) {
+            return Err(pyo3::exceptions::PyValueError::new_err("Invalid duration"));
+        }
+        let timer = (
+            std::time::Instant::now(),
+            std::time::Duration::from_nanos(nanoseconds),
+        );
+        let (result, completed) = py
+            .allow_threads(|| search::run(&self.inner, 4_000_000, Some(timer)))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let action = self.inner.action_for(result.mv, self.inner.blue_turn);
+        Ok((action, result.score, result.depth, result.nodes, completed))
+    }
+
+    #[cfg(feature = "strategy")]
+    fn strategy_features(&self) -> PyResult<(i32, i32, i32)> {
+        search::strategy::features(&self.inner).map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    #[cfg(feature = "strategy")]
+    #[pyo3(signature = (depth, nodes, full, policy, trace, clock_table=false))]
+    fn strategy_probe(
+        &self,
+        py: Python,
+        depth: u8,
+        nodes: u64,
+        full: bool,
+        policy: &str,
+        trace: bool,
+        clock_table: bool,
+    ) -> PyResult<search::strategy::Probe> {
+        use search::strategy::{inspect, Policy};
+        let mode = Policy::parse(policy).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        py.allow_threads(|| inspect(&self.inner, depth, nodes, full, mode, trace, clock_table))
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    #[cfg(feature = "strategy")]
+    fn strategy_escape(
+        &self,
+        py: Python,
+        nodes: u64,
+        late: bool,
+    ) -> PyResult<search::strategy::EscapeReview> {
+        py.allow_threads(|| search::strategy::review_escape(&self.inner, nodes, late))
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    #[cfg(feature = "strategy")]
+    fn strategy_timed(
+        &self,
+        py: Python,
+        ns: u64,
+        policy: &str,
+    ) -> PyResult<(i32, i32, u8, u64, u8)> {
+        use search::strategy::{timed, Policy};
+        let start = std::time::Instant::now();
+        let mode = Policy::parse(policy).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let (a, completed) = py
+            .allow_threads(|| timed(&self.inner, ns, mode, start))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        Ok((
+            self.inner.action_for(a.mv, self.inner.blue_turn),
+            a.score,
+            a.depth,
+            a.nodes,
+            completed,
+        ))
     }
 
     fn clone(&self) -> PyGame {
@@ -364,6 +462,14 @@ impl PyGame {
 
 #[pymodule]
 fn ruspy_city(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let version = if search::V8 {
+        "expert-v8"
+    } else if search::USE_MODELS {
+        "expert-v7"
+    } else {
+        "expert-v6"
+    };
+    m.add("ENGINE_VERSION", version)?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyMove>()?;
     Ok(())
@@ -591,6 +697,22 @@ pub struct Game {
 }
 
 impl Game {
+    fn action_for(&self, mv: Move, blue: bool) -> i32 {
+        let start = if blue {
+            self.blue_position
+        } else {
+            self.green_position
+        };
+        let dir = match mv.place_wall {
+            Direction::Up => 0,
+            Direction::Left => 1,
+            Direction::Down => 2,
+            Direction::Right => 3,
+        };
+        let relative = (mv.destination.x - start.x, mv.destination.y - start.y);
+        pos_to_action(relative) * 4 + dir
+    }
+
     fn new(width: i32, height: i32) -> Game {
         Game {
             width,

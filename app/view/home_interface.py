@@ -1,3 +1,5 @@
+import ruspy_city
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
@@ -27,7 +29,11 @@ class HomeInterface(SingleDirectionScrollArea):
         icon.scaledToWidth(88)
         row.addWidget(icon)
         intro = QVBoxLayout()
-        intro.addWidget(TitleLabel("Ruspy City", header))
+        title = "Ruspy City"
+        version = getattr(ruspy_city, "ENGINE_VERSION", "")
+        if version.startswith("expert-v"):
+            title += "  ·  Expert " + version.removeprefix("expert-")
+        intro.addWidget(TitleLabel(title, header))
         intro.addWidget(BodyLabel("Move, build walls and claim the larger territory.", header))
         row.addLayout(intro, 1)
         row.addWidget(HyperlinkButton("https://github.com/SafetyComputer/Ruspy-City",
@@ -50,7 +56,8 @@ class HomeInterface(SingleDirectionScrollArea):
             ("Expert and Deep",
              "Both use the same deterministic search. Expert considers up to four million "
              "nodes per turn. Deep searches up to sixteen million and takes longer. "
-             "Use <b>Save</b> and <b>Import</b> to replay a game."),
+             "Each move is saved in <b>games/autosave</b>. Use <b>Import</b> to replay "
+             "a game. Playing a different move after rewinding starts a new file."),
         ]:
             card = HeaderCardWidget(self.view)
             card.setTitle(title)
