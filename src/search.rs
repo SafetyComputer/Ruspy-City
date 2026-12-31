@@ -2,6 +2,41 @@
 //! the squares and the vertices of the wall lattice share the same stride.
 use super::{Coordinate, Direction, Game, Move};
 
+mod network;
+mod race;
+mod value_v8;
+mod weights;
+use network::Network;
+
+pub(super) const USE_MODELS: bool = !cfg!(any(feature = "strategy", feature = "paired-eval"));
+pub(super) const V8: bool = USE_MODELS && cfg!(feature = "v8");
+const VALUE: &Network = if V8 {
+    &value_v8::VALUE
+} else {
+    &weights::VALUE
+};
+
+#[cfg(feature = "training")]
+pub(super) fn training_rows(game: &Game) -> Vec<(i32, Vec<i32>)> {
+    let (layout, pos) = Layout::from_game(game);
+    let features = |p: Position| p.race(layout.bridges(p)).into_iter().flatten().collect();
+    let mut rows = vec![(-1, features(pos))];
+    for mv in pos.actions((pos.right, pos.down)) {
+        let child = pos.play(mv);
+        if child.terminal(1).is_none() {
+            rows.push((
+                game.action_for(mv.to_move(), game.blue_turn),
+                features(child),
+            ));
+        }
+    }
+    rows
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+mod paired;
+#[cfg(feature = "strategy")]
+pub(super) mod strategy;
 #[cfg(test)]
 mod tests;
 
@@ -385,6 +420,9 @@ impl Position {
 }
 
 struct Search {
+    #[cfg(feature = "strategy")]
+    study: strategy::Study,
+    deadline: Option<std::time::Instant>,
     // Last completed subtree size by absolute move, including PVS rechecks.
     // This is local to one decision and never contributes to a position score.
     root_work: [u64; 7 * 8 * 4],
@@ -394,6 +432,10 @@ struct Search {
     full_width: bool,
     table: Vec<Entry>,
     killers: [[Action; 2]; MAX_PLY + 1],
+    // Absolute action by side and reply by (our square, their square).
+    // These are ordering hints local to this decision, never score bounds.
+    history: [[i32; 7 * 8 * 4]; 2],
+    replies: [[Action; 7 * 8]; 7 * 8],
     nodes: u64,
     limit: u64,
 }
@@ -406,17 +448,48 @@ pub(super) struct Analysis {
 }
 
 impl Search {
-    // Stop on a fixed node count, propagating cancellation without storing
+    // Keep the old research controls, exact proofs and smaller boards on
+    // their original evaluator. The weights only saw live 7x7 positions.
+    fn learned(&self) -> bool {
+        // Six horizontal edges in each of seven rows, with an 8-bit stride.
+        USE_MODELS && !self.full_width && self.layout.right == 0x003f_3f3f_3f3f_3f3f
+    }
+
+    fn bonus(&self, ply: usize, mv: Action) -> i32 {
+        self.history[ply % 2][mv.0 as usize] * 160 / 1024
+    }
+
+    fn remember(&mut self, pos: Position, ply: usize, depth: u8, tried: &[Action]) {
+        let winner = *tried.last().unwrap();
+        self.replies[pos.us as usize][pos.them as usize] = winner;
+        // Reward deep refutations more. Penalize earlier unsuccessful
+        // replies by half as much. Gravity keeps each entry in ±1024.
+        let reward = (8 * i32::from(depth).pow(2) + 8).min(384);
+        for &mv in tried {
+            let h = &mut self.history[ply % 2][mv.0 as usize];
+            let change = if mv == winner { reward } else { -reward / 2 };
+            *h += change - *h * change.abs() / 1024;
+        }
+    }
+
+    // Stop on the requested budget, propagating cancellation without storing
     // incomplete bounds. Only finished root comparisons can change the move.
     fn negamax(
         &mut self,
         pos: Position,
         depth: u8,
         ply: usize,
+        cached: i32,
         mut alpha: i32,
         beta: i32,
     ) -> Option<(i32, Action)> {
-        if self.nodes >= self.limit {
+        if self.nodes >= self.limit
+            || (self.nodes != 0
+                && self.nodes & 255 == 0
+                && self
+                    .deadline
+                    .is_some_and(|end| std::time::Instant::now() >= end))
+        {
             return None;
         }
         self.nodes += 1;
@@ -442,7 +515,15 @@ impl Search {
             }
         }
 
-        let eval = if depth == 0 {
+        let learned = self.learned();
+        let adaptive = V8 && learned;
+        if adaptive && depth == 0 {
+            let entry = self.table[slot];
+            if entry.depth == 0 && entry.pos == pos {
+                return Some((i32::from(entry.score), entry.action));
+            }
+        }
+        let eval = if depth == 0 && !learned {
             // If we have a free neighbour other than the opposing token,
             // we can close that edge from at least one of its endpoints
             // without ending the game. If the edge is a bridge, choose
@@ -453,7 +534,17 @@ impl Search {
                 let mv = pos.actions((pos.right, pos.down)).next().unwrap();
                 return Some((-pos.play(mv).terminal(ply + 1).unwrap(), mv));
             }
-            let score = pos.evaluate();
+            let score = if cfg!(feature = "paired-eval") && cached != INF {
+                cached
+            } else {
+                pos.evaluate()
+            };
+            #[cfg(feature = "strategy")]
+            let score = if self.study.policy == strategy::Policy::Risk {
+                score + pos.safety(self.layout)
+            } else {
+                score
+            };
             if score >= beta {
                 return Some((score, Action::NONE));
             }
@@ -462,7 +553,7 @@ impl Search {
             0
         };
         let bridges = self.layout.bridges(pos);
-        if depth == 0 && bridges == (0, 0) {
+        if depth == 0 && !learned && bridges == (0, 0) {
             return Some((eval, Action::NONE));
         }
         let mut actions = pos.actions((pos.right, pos.down));
@@ -474,6 +565,23 @@ impl Search {
                 if let Some(value) = pos.play(mv).terminal(ply + 1) {
                     actions.remove(mv);
                     let score = -value;
+                    #[cfg(feature = "strategy")]
+                    if ply == 0 {
+                        if let Some(events) = &mut self.study.trace {
+                            events.push((
+                                depth,
+                                mv.0,
+                                0,
+                                0,
+                                alpha,
+                                beta,
+                                self.nodes,
+                                false,
+                                Some(score),
+                                Some(0),
+                            ));
+                        }
+                    }
                     if score > best {
                         best = score;
                         choice = mv;
@@ -489,7 +597,26 @@ impl Search {
             return Some((best, choice));
         }
         if depth == 0 {
-            return Some((best.max(eval), choice));
+            // v7 defers inference until after immediate cuts. A forced
+            // terminal never needs either network.
+            let eval = if learned {
+                VALUE.score(pos.race(bridges), 200)
+            } else {
+                eval
+            };
+            let score = best.max(eval);
+            // Only complete horizon results reach this point. Never
+            // overwrite a deeper bound or reuse a leaf in a proof.
+            if adaptive && self.table[slot].depth == 0 {
+                self.table[slot] = Entry {
+                    pos,
+                    action: choice,
+                    score: score as i16,
+                    depth: 0,
+                    bound: Bound::Exact,
+                };
+            }
+            return Some((score, choice));
         }
 
         // A nonterminal move survives at least to the opponent's turn.
@@ -509,12 +636,30 @@ impl Search {
             }
         }
         let [killer, second] = self.killers[ply];
-        let preferred = [hash_move, killer, second];
+        let reply = if adaptive {
+            self.replies[pos.us as usize][pos.them as usize]
+        } else {
+            Action::NONE
+        };
+        let preferred = [hash_move, reply, killer, second];
+        let mut visited = [Action::NONE; 100];
         let mut ordered = [0i32; 100];
         let mut count = 0;
         let mut tried = 0;
         // Try refutations before paying for static ordering. At depth one
         // each child is examined directly, without a second evaluation.
+        #[cfg(feature = "strategy")]
+        let mut immediate_losses = 0;
+        #[cfg(feature = "strategy")]
+        let pressure = self.study.policy == strategy::Policy::Pressure
+            && !self.full_width
+            && (depth >= 9 || (ply == 0 && depth >= 3));
+        #[cfg(not(feature = "strategy"))]
+        let pressure = false;
+        #[cfg(feature = "strategy")]
+        let few = self.study.policy == strategy::Policy::Sparse
+            && depth >= 3
+            && actions.0.iter().map(|m| m.count_ones()).sum::<u32>() <= 10;
         for phase in 0..2 {
             if phase == 0 {
                 for mv in preferred {
@@ -525,11 +670,46 @@ impl Search {
                 }
             } else {
                 count = 0;
+                #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+                if depth > 1
+                    && ply > 0
+                    && !pressure
+                    && (cfg!(feature = "paired-eval") || (adaptive && depth < 4))
+                {
+                    let pack = |mv: Action, score: i32| {
+                        let bonus = if adaptive { self.bonus(ply, mv) } else { 0 };
+                        ((score - bonus) << 8) | i32::from(mv.0)
+                    };
+                    while let Some(a) = actions.next() {
+                        if let Some(b) = actions.next() {
+                            let [x, y] = pos.play(a).evaluate_pair(pos.play(b));
+                            ordered[count] = pack(a, x);
+                            ordered[count + 1] = pack(b, y);
+                            count += 2;
+                        } else {
+                            ordered[count] = pack(a, pos.play(a).evaluate());
+                            count += 1;
+                        }
+                    }
+                }
                 for mv in actions.by_ref() {
                     let key = if depth == 1 {
                         0
+                    } else if learned && depth >= 4 {
+                        // The policy was trained on the opponent-to-move
+                        // child, with lower logits for the preferred action.
+                        let child = pos.play(mv);
+                        weights::POLICY.score(child.race(self.layout.bridges(child)), 175)
                     } else {
                         pos.play(mv).evaluate()
+                    };
+                    // Compute the exact number of losing replies only for
+                    // deep nodes or the root. Never fold it into a cached leaf.
+                    #[cfg(feature = "strategy")]
+                    let key = if pressure {
+                        key + pos.play(mv).safety(self.layout)
+                    } else {
+                        key
                     };
                     // The incumbent is tried first. Prioritize alternatives
                     // that were expensive to refute in the preceding iteration.
@@ -537,37 +717,78 @@ impl Search {
                     let key = if ply == 0 {
                         let work = self.root_work[mv.0 as usize];
                         key - 70 * (work + 1).ilog2() as i32
+                    } else if adaptive {
+                        key - self.bonus(ply, mv)
                     } else {
                         key
                     };
                     ordered[count] = (key << 8) | i32::from(mv.0);
                     count += 1;
                 }
-                if depth > 1 {
+                if depth > 1 || (adaptive && ply > 0) {
                     ordered[..count].sort_unstable();
                 }
             }
             for &key in &ordered[..count] {
+                let rank = tried;
+                #[cfg(feature = "strategy")]
+                let rank = rank - immediate_losses;
                 // Skip the tail only at shallow interior nodes with a
                 // non-losing alternative. Never prune our way to a forced
                 // loss. The root and small endgames keep every candidate.
+                // A wide window is resolving the actual score of a line.
+                // Restrict v8's tail pruning to yes/no cutoff probes.
+                let allow_skip = !self.full_width && (!adaptive || beta == alpha + 1);
+                #[cfg(feature = "strategy")]
+                let allow_skip = allow_skip && self.study.policy != strategy::Policy::NoTail;
+                // At the final interior ply history ranks the remaining
+                // replies. Keep looking if all moves lose by force.
+                if adaptive
+                    && allow_skip
+                    && phase == 1
+                    && ply > 0
+                    && depth == 1
+                    && rank >= 6
+                    && best.abs() < WIN - MAX_PLY as i32
+                {
+                    break;
+                }
                 if phase == 1
-                    && !self.full_width
+                    && allow_skip
                     && ply > 0
                     && (2..=6).contains(&depth)
-                    && tried >= (depth as usize + 1)
+                    && rank >= (depth as usize + 1)
                     && best.abs() < WIN - MAX_PLY as i32
                     && ((key >> 8) - (ordered[0] >> 8) > 50 * i32::from(depth) - 15
-                        || tried >= (depth as usize * depth as usize + 2))
+                        || rank >= (depth as usize * depth as usize + 2))
                 {
                     break;
                 }
                 let mv = Action(key as u8);
                 let child = pos.play(mv);
                 let before = self.nodes;
+                #[cfg(feature = "strategy")]
+                if ply == 0 {
+                    if let Some(events) = &mut self.study.trace {
+                        events.push((
+                            depth,
+                            mv.0,
+                            tried + 1,
+                            0,
+                            alpha,
+                            beta,
+                            before,
+                            false,
+                            None,
+                            None,
+                        ));
+                    }
+                }
                 let mut value;
                 if tried == 0 {
-                    value = -self.negamax(child, depth - 1, ply + 1, -beta, -alpha)?.0;
+                    value = -self
+                        .negamax(child, depth - 1, ply + 1, INF, -beta, -alpha)?
+                        .0;
                 } else {
                     // Reduce in pairs: evaluations at odd and even horizons
                     // differ substantially because the last mover can run
@@ -575,11 +796,19 @@ impl Search {
                     // Search more root alternatives at full depth. Inside
                     // the tree spend the saved nodes on the leading lines.
                     let rank = if ply == 0 {
-                        tried.saturating_sub(4)
+                        rank.saturating_sub(4)
+                    } else if adaptive && beta > alpha + 1 {
+                        // Give two more alternatives full depth when
+                        // resolving the principal variation.
+                        rank.saturating_sub(2)
                     } else {
-                        tried
+                        rank
                     };
-                    let reduction = if self.full_width {
+                    let allow_reduction = !self.full_width;
+                    #[cfg(feature = "strategy")]
+                    let allow_reduction =
+                        allow_reduction && self.study.policy != strategy::Policy::NoReduction;
+                    let reduction: u8 = if !allow_reduction {
                         0
                     } else if rank >= 10 && depth >= 7 {
                         6
@@ -590,20 +819,116 @@ impl Search {
                     } else {
                         0
                     };
+                    #[cfg(feature = "strategy")]
+                    let reduction = if reduction > 0 {
+                        use strategy::Policy;
+                        match self.study.policy {
+                            Policy::Sparse if few => 0,
+                            Policy::Bound
+                                if (best <= -WIN + MAX_PLY as i32
+                                    || (beta == alpha + 1
+                                        && alpha.abs() >= WIN - MAX_PLY as i32)) =>
+                            {
+                                0
+                            }
+                            Policy::Contour
+                                if phase == 1
+                                    && depth >= 4
+                                    && ply > 0
+                                    && (key >> 8) - (ordered[0] >> 8) <= 45 =>
+                            {
+                                reduction - 2
+                            }
+                            Policy::Contact if depth >= 4 => {
+                                let new = self.layout.bridges(child);
+                                let next = Position {
+                                    us: child.them,
+                                    them: child.us,
+                                    ..child
+                                };
+                                if next
+                                    .actions((new.0 & !bridges.0, new.1 & !bridges.1))
+                                    .any(|a| next.play(a).terminal(1).is_some_and(|v| v < 0))
+                                {
+                                    reduction - 2
+                                } else {
+                                    reduction
+                                }
+                            }
+                            _ => reduction,
+                        }
+                    } else {
+                        0
+                    };
+                    #[cfg(feature = "strategy")]
+                    if ply == 0 {
+                        if let Some(events) = &mut self.study.trace {
+                            events.last_mut().unwrap().3 = reduction;
+                        }
+                    }
+                    // Only phase 1 at non-root depth > 1 has an unadjusted
+                    // static score. Reuse it if reduction reaches the horizon.
+                    let hint = if cfg!(feature = "paired-eval")
+                        && phase == 1
+                        && depth > 1
+                        && !pressure
+                        && ply > 0
+                    {
+                        key >> 8
+                    } else {
+                        INF
+                    };
                     value = -self
-                        .negamax(child, depth - 1 - reduction, ply + 1, -alpha - 1, -alpha)?
+                        .negamax(
+                            child,
+                            depth - 1 - reduction,
+                            ply + 1,
+                            hint,
+                            -alpha - 1,
+                            -alpha,
+                        )?
                         .0;
                     if reduction != 0 && value > alpha {
+                        #[cfg(feature = "strategy")]
+                        if ply == 0 {
+                            if let Some(events) = &mut self.study.trace {
+                                events.last_mut().unwrap().7 = true;
+                            }
+                        }
                         value = -self
-                            .negamax(child, depth - 1, ply + 1, -alpha - 1, -alpha)?
+                            .negamax(child, depth - 1, ply + 1, INF, -alpha - 1, -alpha)?
                             .0;
                     }
                     if value > alpha && value < beta {
-                        value = -self.negamax(child, depth - 1, ply + 1, -beta, -alpha)?.0;
+                        value = -self
+                            .negamax(child, depth - 1, ply + 1, INF, -beta, -alpha)?
+                            .0;
                     }
                 }
+                #[cfg(feature = "strategy")]
+                if self.study.policy == strategy::Policy::Shield
+                    && !self.full_width
+                    && value <= -WIN + ply as i32 + 2
+                {
+                    // Do not spend the full-depth quota on a move that
+                    // immediately loses. Only adjust heuristic ranks.
+                    immediate_losses += 1;
+                }
                 if ply == 0 {
+                    #[cfg(feature = "strategy")]
+                    if let Some(events) = &mut self.study.trace {
+                        let event = events.last_mut().unwrap();
+                        event.8 = Some(value);
+                        event.9 = Some(self.nodes - before);
+                    }
                     self.root_work[mv.0 as usize] = self.nodes - before;
+                    #[cfg(feature = "strategy")]
+                    if tried == 0 && value <= -WIN + 10 {
+                        self.insure(pos, mv, value, depth);
+                    }
+                }
+                if adaptive {
+                    visited[tried] = mv;
                 }
                 tried += 1;
                 if value > best {
@@ -623,6 +948,9 @@ impl Search {
                 }
                 alpha = alpha.max(best);
                 if alpha >= beta {
+                    if adaptive {
+                        self.remember(pos, ply, depth, &visited[..tried]);
+                    }
                     if mv != killer {
                         self.killers[ply] = [mv, killer];
                     }
@@ -671,6 +999,9 @@ fn root(game: &Game, limit: u64) -> Result<(Search, Position, u8, i32), &'static
     let remaining = ((active & pos.right).count_ones() + (active & pos.down).count_ones()) as u8;
     let cycles = pos.cycles(active);
     let search = Search {
+        #[cfg(feature = "strategy")]
+        study: strategy::Study::default(),
+        deadline: None,
         root_work: [0; 7 * 8 * 4],
         leader: None,
         full_width: remaining <= 12,
@@ -680,6 +1011,8 @@ fn root(game: &Game, limit: u64) -> Result<(Search, Position, u8, i32), &'static
             (limit.clamp(1024, 1 << 22) as usize).next_power_of_two() / 4
         ],
         killers: [[Action::NONE; 2]; MAX_PLY + 1],
+        history: [[0; 7 * 8 * 4]; 2],
+        replies: [[Action::NONE; 7 * 8]; 7 * 8],
         nodes: 0,
         limit,
     };
@@ -702,7 +1035,7 @@ pub(super) fn solve(
     }
     search.full_width = true;
     let bound = if distance { INF } else { 1 };
-    let answer = search.negamax(pos, remaining, 0, -bound, bound);
+    let answer = search.negamax(pos, remaining, 0, INF, -bound, bound);
     Ok(answer.map(|(score, action)| {
         let plies = (distance && score != 0).then(|| (WIN - score.abs()) as u8);
         (action.to_move(), score.signum(), search.nodes, plies)
@@ -727,7 +1060,7 @@ pub(super) fn can_force_win(
     let horizon = plies.min(remaining);
     let threshold = WIN - i32::from(horizon);
     let alpha = if opponent { -threshold } else { threshold - 1 };
-    let result = search.negamax(pos, horizon - 1, 0, alpha, alpha + 1);
+    let result = search.negamax(pos, horizon - 1, 0, INF, alpha, alpha + 1);
     Ok(result.map(|(score, _)| {
         let forced = if opponent {
             score <= alpha
@@ -739,36 +1072,83 @@ pub(super) fn can_force_win(
 }
 
 pub(super) fn analyse(game: &Game, limit: u64) -> Result<Analysis, &'static str> {
+    run(game, limit, None).map(|(answer, _)| answer)
+}
+
+pub(super) fn run(
+    game: &Game,
+    limit: u64,
+    clock: Option<(std::time::Instant, std::time::Duration)>,
+) -> Result<(Analysis, u8), &'static str> {
     let (mut search, pos, remaining, cycles) = root(game, limit)?;
+    deepen(&mut search, pos, remaining, cycles, clock)
+}
+
+fn deepen(
+    search: &mut Search,
+    pos: Position,
+    remaining: u8,
+    cycles: i32,
+    clock: Option<(std::time::Instant, std::time::Duration)>,
+) -> Result<(Analysis, u8), &'static str> {
+    let limit = search.limit;
+    // A timed search uses the same table capacity as the 4M reference.
+    // There is no node ceiling. Always finish the tiny first iteration.
+    let end = clock.map(|(start, span)| start + span);
+    let ceiling = if end.is_some() { u64::MAX } else { limit };
+    search.limit = ceiling;
+    search.deadline = end;
+    let mut completed = 0;
     for depth in 1..=remaining {
+        if depth > 1 && end.is_some_and(|t| std::time::Instant::now() >= t) {
+            break;
+        }
         // Depth one has no selective pruning and provides a fallback.
         // Try a direct proof with a fraction of the same node budget.
         if depth == 2 && limit >= 10_000 && (remaining <= 36 || cycles <= 3) {
             search.full_width = true;
-            search.limit = limit / 4;
-            let proof = search.negamax(pos, remaining, 0, -INF, INF);
-            search.limit = limit;
+            search.limit = if end.is_some() { ceiling } else { limit / 4 };
+            search.deadline = clock.map(|(start, span)| start + span / 4);
+            let proof = search.negamax(pos, remaining, 0, INF, -INF, INF);
+            search.limit = ceiling;
+            search.deadline = end;
             search.full_width = remaining <= 12;
             if let Some((score, action)) = proof {
+                completed = remaining;
                 search.leader = Some((score, action, remaining));
                 break;
             }
         }
-        let Some((score, action)) = search.negamax(pos, depth, 0, -INF, INF) else {
+        let Some((score, action)) = search.negamax(pos, depth, 0, INF, -INF, INF) else {
+            // A verified short-loss escape is a fallback for this interrupted
+            // iteration only. Its static estimate is not a mate or draw claim.
+            #[cfg(feature = "strategy")]
+            if let (Some((_, held, previous)), Some((refuted, spare, checked, horizon))) =
+                (search.leader, search.study.alternative)
+            {
+                if held == refuted && checked == depth && previous < depth {
+                    search.study.activation = Some((refuted, spare, horizon));
+                    search.leader = Some((-pos.play(spare).evaluate(), spare, previous));
+                }
+            }
             // A completed head-to-head comparison may have improved the
             // last iteration. Unfinished siblings never enter the table.
             break;
         };
         search.leader = Some((score, action, depth));
+        completed = depth;
         if score.abs() >= WIN - MAX_PLY as i32 {
             break;
         }
     }
     let (score, action, depth) = search.leader.ok_or("No completed iteration")?;
-    Ok(Analysis {
-        mv: action.to_move(),
-        score,
-        depth,
-        nodes: search.nodes,
-    })
+    Ok((
+        Analysis {
+            mv: action.to_move(),
+            score,
+            depth,
+            nodes: search.nodes,
+        },
+        completed,
+    ))
 }

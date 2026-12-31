@@ -8,7 +8,7 @@ import traceback
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
-from ruspy_city import Game
+from ruspy_city import ENGINE_VERSION, Game
 
 from app.common.records import load_moves, save_moves
 
@@ -86,7 +86,7 @@ def smoke_test(window_class, destination):
             saved = json.loads(auto.read_text(encoding="utf-8"))
             require(saved["AI Color"] == ("Green" if index == 0 else "Blue")
                     and saved["Mode"].lower() == label and saved["Nodes"] == widget.expert_nodes
-                    and saved["Prefix Length"] == 0 and saved["Engine Version"] == "expert-v6",
+                    and saved["Prefix Length"] == 0 and saved["Engine Version"] == ENGINE_VERSION,
                     "Incorrect autosave metadata")
             report["engine"] = saved["Engine Version"]
             report[label] = {"moves": widget.history, "nodes": widget.expert_nodes}

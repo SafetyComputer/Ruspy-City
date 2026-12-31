@@ -14,6 +14,15 @@ lto = true
 [profile.release]
 lto = true
 
+[features]
+# The previous research controls still use the v6 baseline.
+paired-eval = []
+strategy = []
+# Opt in to the new value model and adaptive search. Default stays v7.
+v8 = []
+# Expose feature rows only for offline fitting.
+training = []
+
 [dependencies]
 pyo3 = { version = "0.25.1", features = ["extension-module"] }
 

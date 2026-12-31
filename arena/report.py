@@ -11,6 +11,7 @@ from collections import Counter
 import json
 import math
 from pathlib import Path
+from statistics import mean, median
 import random
 
 
@@ -38,7 +39,8 @@ def _prefix(game, opponent):
     else:
         raise ValueError("Unknown opening prefix")
     if (not isinstance(prefix, (list, tuple)) or not all(type(a) is int for a in prefix)
-            or len(prefix) >= len(moves) or list(prefix) != moves[:len(prefix)]):
+            or (len(prefix) == len(moves) and "timeout" not in game)
+            or list(prefix) != moves[:len(prefix)]):
         raise ValueError("Opening prefix does not match played moves")
     return tuple(prefix)
 
@@ -64,7 +66,7 @@ def _sign_test(wins, losses):
 
 
 def _move_count(game, prefix, side):
-    return len(game["Moves"][side::2]) - len(prefix[side::2])
+    return len(game["Moves"][side::2]) - len(prefix[side::2]) + int(game.get("timeout") == COLORS[side])
 
 
 def _side(rows, candidate):
@@ -101,6 +103,14 @@ def _check_game(game, prefix, settings):
     index, color = game["opening"], game["search_color"]
     other = COLORS[1 - COLORS.index(color)]
     winner = {"W": color, "D": "Draw", "L": other}[game["result"]]
+    if "clock" in settings or "turns" in game or "timeout" in game:
+        if __package__:
+            from .time_control import Clock, check_times
+        else:
+            from time_control import Clock, check_times
+        if "clock" not in settings or "turns" not in game:
+            raise ValueError("Clock settings and trace required")
+        check_times(game, Clock(**settings["clock"]))
     if "score" in game:
         blue, green = game["score"]
         if (type(blue) is not int or type(green) is not int or min(blue, green) < 1
@@ -120,13 +130,53 @@ def _check_game(game, prefix, settings):
             raise ValueError(f"Invalid {field} for opening {index}")
     expected = [_move_count(game, prefix, s) for s in range(2)]
     if "depths" in game and settings.get("opponent") not in ("minimax", "mcts"):
-        if list(map(len, game["depths"])) != expected:
+        played = [expected[s] - int(game.get("timeout") == COLORS[s]) for s in range(2)]
+        if list(map(len, game["depths"])) != played:
             raise ValueError(f"Inconsistent search counts for opening {index}")
     if "nodes" in game:
         for side, visits in enumerate(game["nodes"]):
             budget = settings.get("nodes" if COLORS[side] == color else "other_nodes")
             if (not expected[side] and visits) or (budget and visits > budget * expected[side]):
                 raise ValueError(f"Node total exceeds budget for opening {index}")
+
+
+def _clock_stats(rows):
+    # Pair both colors before computing a first-decision score. Exclude whole
+    # pairs affected by scheduling from the secondary, board-only statistic.
+    flags = {g["opening"] for g, _ in rows if "timeout" in g}
+    clean = [UNITS[g["result"]] / 2 for g, _ in rows if g["opening"] not in flags]
+    free = {}
+    for g, prefix in rows:
+        unit = UNITS[g["result"]]
+        if COLORS[len(prefix) % 2] != g["search_color"]:
+            unit = 2 - unit
+        free[g["opening"]] = free.get(g["opening"], 0) + unit
+
+    def player(candidate):
+        turns, middle = [], []
+        late = 0
+        for g, prefix in rows:
+            side = COLORS.index(g["search_color"]) ^ (not candidate)
+            late += int(g.get("timeout") == COLORS[side])
+            for ply, row in enumerate(g["turns"], len(prefix)):
+                if ply % 2 != side:
+                    continue
+                turns.append(row)
+                if (12 <= ply < 25 and row[1] <= row[2] <= row[0]
+                        and abs(row[6]) < 29_916):
+                    middle.append(row)
+        return dict(attempts=len(turns), timeouts=late, midgame_count=len(middle),
+                    midgame_median_nodes=median(x[3] for x in middle) if middle else None,
+                    midgame_completed=mean(x[5] for x in middle) if middle else None,
+                    midgame_selected=mean(x[4] for x in middle) if middle else None,
+                    median_ms=median(x[2] for x in turns) / 1e6 if turns else None,
+                    max_late_ms=max((max(0, x[2] - x[0]) for x in turns), default=0) / 1e6)
+
+    return dict(candidate=player(True), baseline=player(False),
+                first_free_score=mean(free.values()) / 4,
+                first_free_ci95=_interval(list(free.values())),
+                unaffected_pairs=len(clean) // 2,
+                candidate_score_without_flags=mean(clean) if clean else None)
 
 
 def summarize(games, settings=None):
@@ -168,7 +218,7 @@ def summarize(games, settings=None):
     units = [sum(pair.values()) for _, pair in openings.values()]
     wins = sum(u > 2 for u in units)
     losses = sum(u < 2 for u in units)
-    return {
+    report = {
         "games": len(rows),
         "pairs": len(units),
         "candidate": _side(rows, True),
@@ -177,6 +227,9 @@ def summarize(games, settings=None):
         "candidate_score_ci95": _interval(units),
         "paired_sign_p_two_sided": _sign_test(wins, losses),
     }
+    if "clock" in settings:
+        report["time_stats"] = _clock_stats(rows)
+    return report
 
 
 def main():

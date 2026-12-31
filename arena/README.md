@@ -2,6 +2,30 @@
 
 在仓库根目录运行。需要 Python、Rust 和已缓存的 Cargo 依赖，桌面构建方式见[项目说明](../README.md)。下面假设本地 Git 历史里有 Expert v3 的提交 `84e012e`。运行时只用当前 Python 环境。历史代码会在临时目录中构建，原生库会在当前进程加载，请仅使用可信的提交或文件。
 
+## 试用 v8
+
+在命令名前加 `--v8` 选择挑战者。例如 `python run_expert.py --v8 timed --with-v7 --against v3=84e012e --match current/v7 --seed 1003 --pairs 4 --jobs 2 --step-ms 925 --out target/v8-local`。命令中的 v3 负责生成开局。`--with-v7` 在本地构建 v7，不依赖已安装的轮子。[比赛记录与复测方法](V8.md)列出两种预算下的结果。
+
+## Expert v7
+
+默认桌面端和命令行棋手使用 v7。见[换色计时比赛、等节点对照与训练方法](V7.md)。原有的 `strategy` 与 `paired-eval` 研究构建继续使用 v6 作为对照。
+
+## 中盘战略分析
+
+[研究报告与完整命令](STRATEGY.md)包含六类图结构特征、精确标签、同深度消融、分歧复核和计时验收。用 `python run_expert.py strategy --help` 查看入口。研究功能独立构建。
+
+[搜索减深与中断复盘](REDUCTIONS.md)记录同深度和同步时战术题、整局换先对照、限手验证与实际操作命令。
+
+## 实际步时与局时
+
+```powershell
+python run_expert.py timed --against v3=84e012e --check-clock --pairs 32 --jobs 4 --seed 770001 --out target/timed-local
+python run_expert.py replay-clock target/timed-local/match-0/match.json
+python arena/report.py target/timed-local/match-0/match.json
+```
+
+`timed` 直接用单调时钟结束搜索，默认用 v3 每手 400 万节点在本机测得步时。用 `--step-ms` 和 `--game-ms` 固定每手与每方全局毫秒数。超时走法不会上盘，原始记录保留该次尝试。可用 `--match current/v3` 等参数指定对手。每个开局交换双方执色，随机前缀长短交替。详见[定标、复核、历代对照与候选筛选](CLOCK.md)。固定节点的 `league` 和 `round-robin` 仍可用于确定性复现。
+
 ## 并行筛选和循环赛
 
 在仓库根目录执行下面的命令，v3、v4 和工作区构建的 `current` 将进行三场比赛，每场 24 组换先，共 144 局。命令不会切换分支，所有构建均离线。可重复添加 `--against 名称=提交号` 或 `--engine 名称=路径`。每次联赛请启动新的进程，让原生库与本次构建对应。
@@ -10,7 +34,7 @@
 python run_expert.py round-robin --against v3=84e012e --against v4=2abc48c --pairs 24 --nodes 68000 --jobs 4 --seed 1729 --out target/round-01
 ```
 
-- 首先报名的引擎负责生成唯一一套公共开局。工作区版本自动最后参赛。默认所有组合都对打。加 `--opponents 1` 或 `--opponents 2` 只让后续候选对阵最先报名的一个或两个固定对手。
+- 首先报名的引擎负责生成唯一一套公共开局。工作区版本自动最后参赛。默认所有组合都对打。加 `--opponents N` 只让后续候选对阵最先报名的 N 个固定对手，N 可为 1、2 或 3。
 - 已有可信的原生库时，可直接运行 `python arena/round_robin.py --engine A=路径1 --engine B=路径2 --seed 1729 --out target/round-02`。此时只使用命令行指定的库。路径指向兼容当前平台及 Python 的 `.pyd` 或 `.so`。
 - `result.json` 列出总分、各对手胜和负与分组排名，平分时保留报名顺序。每个 `match-NNN` 目录保存单场棋谱、节点、时间、二进制摘要和配对统计。各场共用前缀，排名只用于筛选。另选新种子用 `league` 验收。详见 [v5 实验](V5.md)。
 
@@ -49,14 +73,14 @@ python arena/report.py target/league-01/verify/match.json
 | --- | --- |
 | `action` | 推荐的合法动作编号 |
 | `score` | 当前行棋方视角的搜索分 |
-| `depth` | 所选走法完成比较的深度。v5、v6 可能尚未搜完该层其他候选 |
+| `depth` | 所选走法完成比较的深度。从 v5 起可能尚未搜完该层其他候选 |
 | `nodes` | 实际访问节点数 |
 | `error` | 请求非法或已终局时仅返回此字段，仍可处理下一行 |
 
-已打包的 Windows 命令行棋手可直接用 `Ruspy-City-Bot-v6.exe --nodes 150000`，输入输出协议相同。若需从源码生成，使用[桌面版构建环境](../README.md)里安装了当前引擎的 Python，从仓库根目录运行以下命令，输出目录请选新路径。
+已打包的 Windows 命令行棋手可直接用 `Ruspy-City-Bot-v7.exe --nodes 150000`，输入输出协议相同。若需从源码生成，使用[桌面版构建环境](../README.md)里安装了当前引擎的 Python，从仓库根目录运行以下命令，输出目录请选新路径。
 
 ```powershell
-& $python -m PyInstaller --console --onefile --noupx --name Ruspy-City-Bot-v6 --icon "$PWD/resources/logo/icon.ico" --workpath target/bot/build --specpath target/bot --distpath dist/bot --exclude-module torch --exclude-module PySide6 arena/bot.py
+& $python -m PyInstaller --console --onefile --noupx --name Ruspy-City-Bot-v7 --icon "$PWD/resources/logo/icon.ico" --workpath target/bot/build --specpath target/bot --distpath dist/bot --exclude-module torch --exclude-module PySide6 arena/bot.py
 ```
 
 外部裁判负责执色、总计时、动作合法性及终局裁决。此接口可供本地比赛使用，具体赛事若另有协议，仍需按其规则对接。

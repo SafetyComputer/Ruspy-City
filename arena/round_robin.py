@@ -69,8 +69,8 @@ def tournament(specs, *, seed, nodes, pairs, jobs, out, opponents=0, commits=Non
     Loaded native modules live for the lifetime of this process. Start a
     new process for each tournament, especially when rebuilding in place.
     """
-    if len(specs) < 2 or opponents not in (0, 1, 2) or opponents >= len(specs):
-        raise ValueError("supply at least two engines and at least one challenger")
+    if len(specs) < 2 or opponents not in (0, 1, 2, 3) or opponents >= len(specs):
+        raise ValueError("supply at most three fixed opponents and at least one challenger")
     if nodes < 1024 or min(pairs, jobs) < 1:
         raise ValueError("require nodes >= 1024 and positive pairs and jobs")
     out = Path(out)
@@ -156,7 +156,7 @@ def add_match_options(parser):
     parser.add_argument("--pairs", type=int, default=20, help="swapped openings per matchup")
     parser.add_argument("--jobs", type=int, default=1, help="concurrent games per matchup")
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--opponents", type=int, choices=(1, 2), help="first N engines are fixed opponents")
+    parser.add_argument("--opponents", type=int, choices=(1, 2, 3), help="first N engines are fixed opponents")
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
 
 

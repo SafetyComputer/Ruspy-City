@@ -5,6 +5,7 @@ import runpy
 import unittest
 
 from ruspy_city import Game
+from arena.replay_clock import replay
 
 ARENA = Path(__file__).resolve().parents[1] / "arena"
 RUNNER = runpy.run_path(str(ARENA / "search_match.py"))
@@ -141,6 +142,13 @@ class ExpertTests(unittest.TestCase):
     def test_replay_match_records(self):
         for path in (ARENA / "results").rglob("*.json"):
             match = json.loads(path.read_text(encoding="utf-8"))
+            if "clock" in match["settings"]:
+                # Timed games carry their generated prefixes and per-turn
+                # clock traces. Verify the actual deadlines and board results.
+                with self.subTest(file=path.name):
+                    summary = replay(match)
+                    self.assertEqual(summary["pairs"], len(match["settings"]["openings"]))
+                continue
             records = match["games"]
             pairs = set()
             for record in records:

@@ -75,6 +75,18 @@ class RoundRobinTests(unittest.TestCase):
         self.assertEqual({r["name"] for r in result["fixed_opponents"]}, {"A", "B"})
         self.assertEqual(sum(r["points"] for r in result["standings"] + result["fixed_opponents"]), 8)
 
+    def test_three_baselines_and_local_v7(self):
+        flags = ["--against", "v3=old", "--against", "v6=recent", "--with-v7",
+                 "--opponents", "3", "--seed", "17", "--out", str(self.options["out"])]
+        with patch.object(run_expert, "resolve_commit", side_effect=["1" * 40, "2" * 40]):
+            args = run_expert.round_robin_args(flags)
+        self.assertEqual([name for _, name, _ in args.entries], ["v3", "v6", "v7"])
+        with (patch.object(selfplay, "generate", return_value=[(83, 17)]),
+              patch.object(selfplay, "run_match", side_effect=self.fixture) as run):
+            league.tournament(self.specs, opponents=args.opponents, **self.options)
+        self.assertEqual([c.args[:2] for c in run.call_args_list],
+                         [("D", "A"), ("D", "B"), ("D", "C")])
+
     def test_equal_scores_keep_input_order(self):
         with (patch.object(selfplay, "generate", return_value=[(83, 17)]),
               patch.object(selfplay, "run_match", side_effect=self.fixture)):

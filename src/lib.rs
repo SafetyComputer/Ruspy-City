@@ -313,6 +313,16 @@ impl PyGame {
             .collect()
     }
 
+    #[cfg(feature = "training")]
+    fn training_rows(&mut self) -> PyResult<Vec<(i32, Vec<i32>)>> {
+        if (self.inner.width, self.inner.height) != (7, 7) || self.inner.game_over() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Expected a live 7x7 position",
+            ));
+        }
+        Ok(search::training_rows(&self.inner))
+    }
+
     /// (action, score for the side to move, selected move depth, nodes visited)
     /// The final comparison can finish before all root siblings are searched.
     #[pyo3(signature = (nodes=4_000_000))]
@@ -371,6 +381,78 @@ impl PyGame {
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
+    /// (action, score, selected depth, nodes, fully completed depth).
+    fn search_timed(&self, py: Python, nanoseconds: u64) -> PyResult<(i32, i32, u8, u64, u8)> {
+        if !(1..=86_400_000_000_000).contains(&nanoseconds) {
+            return Err(pyo3::exceptions::PyValueError::new_err("Invalid duration"));
+        }
+        let timer = (
+            std::time::Instant::now(),
+            std::time::Duration::from_nanos(nanoseconds),
+        );
+        let (result, completed) = py
+            .allow_threads(|| search::run(&self.inner, 4_000_000, Some(timer)))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let action = self.inner.action_for(result.mv, self.inner.blue_turn);
+        Ok((action, result.score, result.depth, result.nodes, completed))
+    }
+
+    #[cfg(feature = "strategy")]
+    fn strategy_features(&self) -> PyResult<(i32, i32, i32)> {
+        search::strategy::features(&self.inner).map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    #[cfg(feature = "strategy")]
+    #[pyo3(signature = (depth, nodes, full, policy, trace, clock_table=false))]
+    fn strategy_probe(
+        &self,
+        py: Python,
+        depth: u8,
+        nodes: u64,
+        full: bool,
+        policy: &str,
+        trace: bool,
+        clock_table: bool,
+    ) -> PyResult<search::strategy::Probe> {
+        use search::strategy::{inspect, Policy};
+        let mode = Policy::parse(policy).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        py.allow_threads(|| inspect(&self.inner, depth, nodes, full, mode, trace, clock_table))
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    #[cfg(feature = "strategy")]
+    fn strategy_escape(
+        &self,
+        py: Python,
+        nodes: u64,
+        late: bool,
+    ) -> PyResult<search::strategy::EscapeReview> {
+        py.allow_threads(|| search::strategy::review_escape(&self.inner, nodes, late))
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    #[cfg(feature = "strategy")]
+    fn strategy_timed(
+        &self,
+        py: Python,
+        ns: u64,
+        policy: &str,
+    ) -> PyResult<(i32, i32, u8, u64, u8)> {
+        use search::strategy::{timed, Policy};
+        let start = std::time::Instant::now();
+        let mode = Policy::parse(policy).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let (a, completed) = py
+            .allow_threads(|| timed(&self.inner, ns, mode, start))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        Ok((
+            self.inner.action_for(a.mv, self.inner.blue_turn),
+            a.score,
+            a.depth,
+            a.nodes,
+            completed,
+        ))
+    }
+
     fn clone(&self) -> PyGame {
         PyGame {
             inner: self.inner.clone(),
@@ -380,7 +462,14 @@ impl PyGame {
 
 #[pymodule]
 fn ruspy_city(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("ENGINE_VERSION", "expert-v6")?;
+    let version = if search::V8 {
+        "expert-v8"
+    } else if search::USE_MODELS {
+        "expert-v7"
+    } else {
+        "expert-v6"
+    };
+    m.add("ENGINE_VERSION", version)?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyMove>()?;
     Ok(())
